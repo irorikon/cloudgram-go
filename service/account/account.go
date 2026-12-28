@@ -131,6 +131,42 @@ func (as *AccountService) EnsureAccount(username, password string) error {
 	return err
 }
 
+// SyncConfiguredPassword 把配置文件（auth.password）或启动参数（-P/AUTH_PASSWORD）中显式指定的密码同步到数据库账户，
+// 用于从旧版本升级后恢复原密码登录，或在忘记密码时通过配置重置密码。返回值 changed 表示是否真的修改了密码。
+//   - 未配置密码（空字符串）时不做任何修改，仍以数据库中的密码为准；
+//   - 配置的密码与数据库中的密码一致时不做任何修改；
+//   - 账户尚未创建时不做任何修改（由 EnsureInitialAccount 负责创建）。
+//
+// 密码被修改后凭据版本会递增，此前签发的登录令牌全部失效。
+func (as *AccountService) SyncConfiguredPassword(password string) (changed bool, err error) {
+	if password == "" {
+		return false, nil
+	}
+	account, err := as.GetAccount()
+	if err != nil {
+		return false, err
+	}
+	if account == nil {
+		return false, nil
+	}
+	if bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), []byte(password)) == nil {
+		return false, nil
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return false, err
+	}
+	nextVersion := account.TokenVersion + 1
+	updates := map[string]any{
+		"password_hash": string(hash),
+		"token_version": nextVersion,
+	}
+	if err := config.DB.Model(account).Updates(updates).Error; err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // createAccount 创建账户记录（密码使用 bcrypt 哈希，凭据版本从 0 开始）
 func (as *AccountService) createAccount(username, password string) (*model.Account, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)

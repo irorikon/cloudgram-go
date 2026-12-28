@@ -87,7 +87,11 @@ func RegisterTables() {
 }
 
 // seedAccount 首次启动时创建初始账户：用户名默认 admin，未在配置文件（auth.password）或 -P/AUTH_PASSWORD 中指定密码时
-// 随机生成并在控制台/日志中打印一次，之后所有登录与修改都以数据库中的账户为准
+// 随机生成并在控制台/日志中打印一次。
+//
+// 账户已存在时同样会检查配置：显式配置的密码与数据库不一致时，以配置为准同步过去（并让旧令牌失效），
+// 这样从旧版本升级、忘记密码或数据库中残留了一个未知密码的账户时，仍可用启动配置中的密码登录；
+// 未配置密码（留空）时完全以数据库为准，在「账户管理」中修改过的密码不会被覆盖。
 func seedAccount() {
 	username, generatedPassword, created, err := service.ServiceGroupApp.AccountServiceGroup.
 		EnsureInitialAccount(config.C.Auth.User, config.C.Auth.Password)
@@ -96,6 +100,7 @@ func seedAccount() {
 		return
 	}
 	if !created {
+		syncConfiguredPassword()
 		return
 	}
 	if generatedPassword == "" {
@@ -108,6 +113,20 @@ func seedAccount() {
 	logger.SysLogF("用户名: %s", username)
 	logger.SysLogF("密  码: %s", generatedPassword)
 	logger.SysLog("========================================================")
+}
+
+// syncConfiguredPassword 账户已存在时，把启动配置中显式指定的密码同步到数据库，
+// 避免配置里的密码被数据库中的旧密码「顶掉」而无法登录
+func syncConfiguredPassword() {
+	changed, err := service.ServiceGroupApp.AccountServiceGroup.SyncConfiguredPassword(config.C.Auth.Password)
+	if err != nil {
+		logger.SysErrorF("sync configured password failed: %v", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	logger.SysLog("启动配置中的密码与数据库不一致，已按配置同步密码，此前签发的登录令牌全部失效")
 }
 
 // backfillFileChannels 为历史文件记录补齐所属频道：

@@ -92,6 +92,81 @@ func TestSeedAccountDefaultsToAdminAndPrintsGeneratedPassword(t *testing.T) {
 	}
 }
 
+func TestSeedAccountSyncsConfiguredPasswordForExistingAccount(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "seed_sync.db")
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Account{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	config.DB = db
+
+	origUser, origPassword := config.C.Auth.User, config.C.Auth.Password
+	origWriter := gin.DefaultWriter
+	var out bytes.Buffer
+	gin.DefaultWriter = &out
+	t.Cleanup(func() {
+		config.DB = nil
+		config.C.Auth.User, config.C.Auth.Password = origUser, origPassword
+		gin.DefaultWriter = origWriter
+	})
+
+	// 模拟历史数据库：账户已存在，但密码是未知的（例如上一次启动随机生成、且未在日志中留存）
+	config.C.Auth.User = "admin"
+	config.C.Auth.Password = ""
+	if err := service.ServiceGroupApp.AccountServiceGroup.EnsureAccount("admin", "unknown-pass"); err != nil {
+		t.Fatalf("prepare existing account: %v", err)
+	}
+	out.Reset()
+
+	// 启动配置里显式指定了密码：应以配置为准同步到数据库
+	config.C.Auth.Password = "configured-pass"
+	seedAccount()
+
+	if !strings.Contains(out.String(), "同步密码") {
+		t.Fatalf("expected sync notice in log, got %q", out.String())
+	}
+	account, err := service.ServiceGroupApp.AccountServiceGroup.GetAccount()
+	if err != nil || account == nil {
+		t.Fatalf("get account: %v, %v", account, err)
+	}
+	if account.Username != "admin" || account.TokenVersion != 1 {
+		t.Fatalf("expected admin/version 1 after sync, got %q/%d", account.Username, account.TokenVersion)
+	}
+	if _, err := service.ServiceGroupApp.AccountServiceGroup.Authenticate("admin", "unknown-pass"); err == nil {
+		t.Fatal("stored password must be replaced by the configured one")
+	}
+	if _, err := service.ServiceGroupApp.AccountServiceGroup.Authenticate("admin", "configured-pass"); err != nil {
+		t.Fatalf("configured password must work after restart: %v", err)
+	}
+
+	// 再次启动：密码一致，不再改动账户，也不再打印同步日志
+	out.Reset()
+	seedAccount()
+	if out.Len() != 0 {
+		t.Fatalf("expected no notice when password already matches, got %q", out.String())
+	}
+	reloaded, err := service.ServiceGroupApp.AccountServiceGroup.GetAccount()
+	if err != nil || reloaded == nil {
+		t.Fatalf("reload account: %v, %v", reloaded, err)
+	}
+	if reloaded.TokenVersion != 1 {
+		t.Fatalf("matching password must not bump token version, got %d", reloaded.TokenVersion)
+	}
+
+	// 留空配置密码（以数据库为准）：页面修改过的密码不会被覆盖
+	config.C.Auth.Password = ""
+	if _, err := service.ServiceGroupApp.AccountServiceGroup.UpdateCredentials("admin", "configured-pass", "", "ui-changed-pass"); err != nil {
+		t.Fatalf("update credentials: %v", err)
+	}
+	seedAccount()
+	if _, err := service.ServiceGroupApp.AccountServiceGroup.Authenticate("admin", "ui-changed-pass"); err != nil {
+		t.Fatalf("password changed in UI must survive restart: %v", err)
+	}
+}
+
 func TestSeedAccountRespectsStartupFlags(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "seed_flags.db")
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})

@@ -25,7 +25,7 @@ if [ -n "$AUTH_USER" ]; then
     ARGS="$ARGS -U '$AUTH_USER'"
 fi
 
-# Add initial account password if specified (only used on first run; a random password is generated and printed when empty)
+# Add initial account password if specified (random and printed on first run when empty; when set, it is synced to the database on every start)
 if [ -n "$AUTH_PASSWORD" ]; then
     ARGS="$ARGS -P '$AUTH_PASSWORD'"
 fi

@@ -222,6 +222,69 @@ func TestUpdateCredentialsFromStartupFlagsMode(t *testing.T) {
 	}
 }
 
+func TestSyncConfiguredPasswordOverridesStoredPassword(t *testing.T) {
+	setupAccountTestDB(t)
+	svc := AccountApp
+	if err := svc.EnsureAccount("admin", "old-pass"); err != nil {
+		t.Fatalf("ensure account: %v", err)
+	}
+
+	// 未配置密码（空字符串）时不修改数据库中的密码
+	changed, err := svc.SyncConfiguredPassword("")
+	if err != nil || changed {
+		t.Fatalf("empty configured password must be a no-op, got changed=%v err=%v", changed, err)
+	}
+
+	// 配置的密码与数据库一致时不做修改，也不递增凭据版本
+	changed, err = svc.SyncConfiguredPassword("old-pass")
+	if err != nil || changed {
+		t.Fatalf("same password must be a no-op, got changed=%v err=%v", changed, err)
+	}
+	unchanged, err := svc.GetAccount()
+	if err != nil || unchanged == nil {
+		t.Fatalf("get account: %v, %v", unchanged, err)
+	}
+	if unchanged.TokenVersion != 0 {
+		t.Fatalf("no-op sync must not bump token version, got %d", unchanged.TokenVersion)
+	}
+
+	// 配置了不同的密码：以配置为准覆盖，并递增凭据版本使旧令牌失效
+	changed, err = svc.SyncConfiguredPassword("new-pass")
+	if err != nil || !changed {
+		t.Fatalf("expected password to be synced, got changed=%v err=%v", changed, err)
+	}
+	account, err := svc.GetAccount()
+	if err != nil || account == nil {
+		t.Fatalf("get account: %v, %v", account, err)
+	}
+	if account.TokenVersion != 1 {
+		t.Fatalf("expected token version 1 after sync, got %d", account.TokenVersion)
+	}
+	if svc.IsTokenVersionValid("admin", 0) {
+		t.Fatalf("old token version must be invalid after configured password sync")
+	}
+	if _, err := svc.Authenticate("admin", "old-pass"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old password must be rejected, got %v", err)
+	}
+	if _, err := svc.Authenticate("admin", "new-pass"); err != nil {
+		t.Fatalf("configured password must work: %v", err)
+	}
+}
+
+func TestSyncConfiguredPasswordWithoutAccountIsNoop(t *testing.T) {
+	setupAccountTestDB(t)
+	svc := AccountApp
+
+	changed, err := svc.SyncConfiguredPassword("whatever")
+	if err != nil || changed {
+		t.Fatalf("sync without account must be a no-op, got changed=%v err=%v", changed, err)
+	}
+	account, err := svc.GetAccount()
+	if err != nil || account != nil {
+		t.Fatalf("no account should be created by sync, got %v, %v", account, err)
+	}
+}
+
 func TestGeneratePassword(t *testing.T) {
 	seen := make(map[string]bool)
 	for i := 0; i < 20; i++ {

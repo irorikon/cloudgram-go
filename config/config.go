@@ -18,7 +18,7 @@ import (
 const (
 	// DefaultConfigFile 未通过 -f 指定配置文件时使用的默认配置文件路径
 	DefaultConfigFile = "config.yaml"
-	// DefaultAuthUser 初始账户默认用户名（仅首次启动创建账户时生效）
+	// DefaultAuthUser 初始账户默认用户名（仅在账户表为空、需要创建账户时生效）
 	DefaultAuthUser = "admin"
 )
 
@@ -39,10 +39,13 @@ type ServerConfig struct {
 	Debug  bool   `yaml:"debug" json:"debug"`   // 调试模式
 }
 
-// AuthConfig 初始账户相关配置（仅首次启动、账户表为空时生效）
+// AuthConfig 初始账户相关配置：
+//   - 账户表为空（首次启动）时用于创建初始账户；
+//   - 账户已存在时，显式配置的密码会在每次启动时与数据库比对，不一致则以配置为准同步过去（可用于重置密码）；
+//     未配置密码（留空）时完全以数据库中的账户为准。
 type AuthConfig struct {
-	User     string `yaml:"user" json:"user"`         // 初始账户用户名
-	Password string `yaml:"password" json:"password"` // 初始账户密码，留空时随机生成并在首次启动日志中打印
+	User     string `yaml:"user" json:"user"`         // 初始账户用户名（仅创建账户时生效）
+	Password string `yaml:"password" json:"password"` // 初始账户密码；留空时首次启动随机生成并打印一次，显式配置时每次启动都会同步到数据库
 }
 
 // TelegramConfig Telegram Bot 相关配置
@@ -228,9 +231,9 @@ func defaultConfigComments() yaml.CommentMap {
 		"$.server":             {head("WEB 服务配置")},
 		"$.server.listen":      {head("监听地址，例如 :5244")},
 		"$.server.debug":       {head("调试模式，true 时输出 gin 访问日志")},
-		"$.auth":               {head("初始账户配置，仅首次启动（账户表为空）时生效")},
-		"$.auth.user":          {head("初始账户用户名")},
-		"$.auth.password":      {head("初始账户密码，留空时随机生成并在首次启动日志中打印一次")},
+		"$.auth":               {head("初始账户配置：首次启动创建账户，显式配置的密码每次启动都会同步到数据库")},
+		"$.auth.user":          {head("初始账户用户名（仅创建账户时生效，默认 admin）")},
+		"$.auth.password":      {head("初始账户密码；留空时首次启动随机生成并打印一次，显式配置时每次启动都会以配置为准同步到数据库（可用于重置密码）")},
 		"$.telegram":           {head("Telegram Bot 配置")},
 		"$.telegram.bot_token": {head("Telegram Bot Token，留空时 Telegram 相关功能不可用")},
 		"$.database":           {head("数据库配置")},
