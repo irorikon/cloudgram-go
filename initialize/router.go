@@ -37,6 +37,9 @@ func Routers() *gin.Engine {
 	Router.Use(middleware.Cors()) // 直接放行全部跨域请求
 	// Router.Use(middleware.CorsByRules()) // 按照配置的规则放行跨域请求
 
+	// 静态资源缓存策略：/assets 下带哈希的文件长期缓存，其余入口文件重新验证
+	Router.Use(middleware.StaticCache())
+
 	// 1. 静态文件服务（必须在API路由之前）
 	// 然后执行打包命令 npm run build。在打开下面3行注释
 	Router.StaticFile("/favicon.svg", "./dist/favicon.svg")
@@ -80,7 +83,8 @@ func Routers() *gin.Engine {
 			return
 		}
 
-		// 否则返回前端入口文件
+		// 否则返回前端入口文件，入口文件不缓存，保证部署后能拿到新的资源引用
+		c.Header("Cache-Control", "no-cache")
 		c.File("./dist/index.html")
 	})
 
