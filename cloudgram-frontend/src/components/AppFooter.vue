@@ -24,7 +24,7 @@
           target="_blank"
           rel="noopener noreferrer"
         >
-          <Github :size="12" />
+          <GithubIcon :size="12" />
           <span class="hidden sm:inline">GitHub</span>
         </a>
         <span class="font-mono">v{{ version }}</span>
@@ -36,9 +36,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Github, Info } from 'lucide-vue-next'
+import { Info } from 'lucide-vue-next'
 import { version } from '../../package.json'
 import AppLogo from '@/components/AppLogo.vue'
+import GithubIcon from '@/components/GithubIcon.vue'
 
 const props = withDefaults(
   defineProps<{

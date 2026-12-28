@@ -48,7 +48,7 @@
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Github :size="13" />
+            <GithubIcon :size="13" />
             源码仓库
           </a>
           <span class="text-[11px] text-[var(--text-muted)]">
@@ -61,9 +61,10 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowLeft, BookOpen, FolderTree, Github, HardDrive, Shield, Zap } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, FolderTree, HardDrive, Shield, Zap } from 'lucide-vue-next'
 import { version } from '../../package.json'
 import AppLogo from '@/components/AppLogo.vue'
+import GithubIcon from '@/components/GithubIcon.vue'
 
 const year = new Date().getFullYear()
 

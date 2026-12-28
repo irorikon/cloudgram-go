@@ -68,7 +68,7 @@
           target="_blank"
           rel="noopener noreferrer"
         >
-          <Github :size="12" />
+          <GithubIcon :size="12" />
           GitHub
         </a>
       </div>
@@ -79,8 +79,9 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Github, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
+import { LoaderCircle, TriangleAlert } from 'lucide-vue-next'
 import AppLogo from '@/components/AppLogo.vue'
+import GithubIcon from '@/components/GithubIcon.vue'
 import { login } from '@/api/auth'
 import { errorMessage, toast } from '@/utils/toast'
 
