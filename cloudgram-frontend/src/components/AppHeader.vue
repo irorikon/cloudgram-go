@@ -251,7 +251,7 @@
 
             <div
               v-if="userMenuOpen"
-              class="absolute right-0 z-40 mt-1.5 w-44 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-1 shadow-xl shadow-black/50"
+              class="absolute right-0 z-40 mt-1.5 w-max min-w-full overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-1 shadow-xl shadow-black/50"
               role="menu"
             >
               <button type="button" class="menu-item" role="menuitem" @click="openAccount">
