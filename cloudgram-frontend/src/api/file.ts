@@ -1,13 +1,21 @@
 import { request } from '@/utils/request'
+import { guestGetFileDetail, guestListFiles } from '@/api/guest'
+import { isGuestBrowsing } from '@/store/guest'
 import type { FileItem } from '@/types'
 
-/** 根据文件 ID 获取文件详情 */
+/** 根据文件 ID 获取文件详情（访客模式下走访客只读接口） */
 export function getFileById(fileId: string) {
+  if (isGuestBrowsing()) {
+    return guestGetFileDetail(fileId)
+  }
   return request.get<FileItem>(`file/detail/${fileId}`)
 }
 
-/** 获取指定频道、指定父目录下的文件列表 */
+/** 获取指定频道、指定父目录下的文件列表（访客模式下忽略频道，仅返回访客范围内的内容） */
 export function getFilesByParentId(parentId: string | null, channelId: number) {
+  if (isGuestBrowsing()) {
+    return guestListFiles(parentId)
+  }
   return request.post<FileItem[]>('file/list', { parent_id: parentId, channel_id: channelId })
 }
 
@@ -64,10 +72,12 @@ export function deleteFile(fileId: string, deleteWithTg = false, recursive = fal
 
 /** 读取文件开头的文本内容（文本 / 代码 / Markdown 预览） */
 export function fetchFileText(fileId: string, maxBytes = 512 * 1024) {
-  return request.get<string>(`file/stream/${fileId}`, {
+  const guest = isGuestBrowsing()
+  return request.get<string>(`${guest ? 'guest/' : ''}file/stream/${fileId}`, {
     responseType: 'text',
     headers: { Range: `bytes=0-${maxBytes - 1}` },
     timeout: 60000,
+    skipAuth: guest,
   })
 }
 
@@ -77,10 +87,12 @@ export function fetchFileBlob(
   options: { signal?: AbortSignal; onProgress?: (loaded: number) => void } = {}
 ) {
   const { signal, onProgress } = options
-  return request.get<Blob>(`file/stream/${fileId}`, {
+  const guest = isGuestBrowsing()
+  return request.get<Blob>(`${guest ? 'guest/' : ''}file/stream/${fileId}`, {
     responseType: 'blob',
     timeout: 0,
     signal,
+    skipAuth: guest,
     onDownloadProgress: (event) => {
       if (onProgress && typeof event.loaded === 'number') {
         onProgress(event.loaded)

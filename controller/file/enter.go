@@ -7,6 +7,7 @@ type ApiGroup struct {
 	FileChunkApi
 	DownloadApi
 	UploadChunkApi
+	GuestApi
 }
 
 var (
@@ -14,4 +15,5 @@ var (
 	fileChunkService = service.ServiceGroupApp.FileServiceGroup.FileChunkService
 	channelService   = service.ServiceGroupApp.ChannelServiceGroup.ChannelService
 	telegramService  = service.ServiceGroupApp.TelegramServiceGroup.TelegramBotService
+	settingsService  = service.ServiceGroupApp.SettingsServiceGroup.SettingsService
 )

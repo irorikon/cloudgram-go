@@ -12,14 +12,16 @@
         <Download :size="12" />
         下载 / 打包
       </button>
-      <button type="button" class="btn-secondary !h-7 !px-2 !py-0" @click="emit('move', selectedFiles)">
-        <FolderInput :size="12" />
-        移动
-      </button>
-      <button type="button" class="btn-danger !h-7 !px-2 !py-0" @click="emit('delete', selectedFiles)">
-        <Trash2 :size="12" />
-        删除
-      </button>
+      <template v-if="!readonly">
+        <button type="button" class="btn-secondary !h-7 !px-2 !py-0" @click="emit('move', selectedFiles)">
+          <FolderInput :size="12" />
+          移动
+        </button>
+        <button type="button" class="btn-danger !h-7 !px-2 !py-0" @click="emit('delete', selectedFiles)">
+          <Trash2 :size="12" />
+          删除
+        </button>
+      </template>
       <button type="button" class="btn-icon !h-7 !w-auto !px-2 text-[11px]" @click="clearSelection">
         取消选择
       </button>
@@ -95,7 +97,9 @@
     >
       <FolderOpen :size="34" class="text-[var(--text-muted)] opacity-60" />
       <p class="text-xs text-[var(--text-secondary)]">当前目录为空</p>
-      <p class="text-[11px] text-[var(--text-muted)]">上传文件、新建文件夹，或直接把文件 / 文件夹拖到此处</p>
+      <p class="text-[11px] text-[var(--text-muted)]">
+        {{ readonly ? '这个目录里暂时没有可浏览的文件' : '上传文件、新建文件夹，或直接把文件 / 文件夹拖到此处' }}
+      </p>
     </div>
 
     <ul v-else class="divide-y divide-[var(--border-muted)]">
@@ -165,30 +169,32 @@
               <Download :size="15" />
             </button>
           </template>
-          <button
-            type="button"
-            class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
-            title="重命名"
-            @click.stop="emit('rename', file)"
-          >
-            <Pencil :size="14" />
-          </button>
-          <button
-            type="button"
-            class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
-            title="移动到…"
-            @click.stop="emit('move', [file])"
-          >
-            <FolderInput :size="15" />
-          </button>
-          <button
-            type="button"
-            class="btn-icon hover:!text-[var(--danger)] sm:opacity-0 sm:group-hover:opacity-100"
-            title="删除"
-            @click.stop="emit('delete', [file])"
-          >
-            <Trash2 :size="15" />
-          </button>
+          <template v-if="!readonly">
+            <button
+              type="button"
+              class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+              title="重命名"
+              @click.stop="emit('rename', file)"
+            >
+              <Pencil :size="14" />
+            </button>
+            <button
+              type="button"
+              class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+              title="移动到…"
+              @click.stop="emit('move', [file])"
+            >
+              <FolderInput :size="15" />
+            </button>
+            <button
+              type="button"
+              class="btn-icon hover:!text-[var(--danger)] sm:opacity-0 sm:group-hover:opacity-100"
+              title="删除"
+              @click.stop="emit('delete', [file])"
+            >
+              <Trash2 :size="15" />
+            </button>
+          </template>
         </div>
       </li>
     </ul>
@@ -214,19 +220,21 @@
           <Download :size="13" />
           下载
         </button>
-        <button type="button" class="menu-item" @click="runMenu('rename')">
-          <Pencil :size="13" />
-          重命名
-        </button>
-        <button type="button" class="menu-item" @click="runMenu('move')">
-          <FolderInput :size="13" />
-          移动到…
-        </button>
-        <div class="my-1 h-px bg-[var(--border)]" />
-        <button type="button" class="menu-item !text-[var(--danger)]" @click="runMenu('delete')">
-          <Trash2 :size="13" />
-          删除
-        </button>
+        <template v-if="!readonly">
+          <button type="button" class="menu-item" @click="runMenu('rename')">
+            <Pencil :size="13" />
+            重命名
+          </button>
+          <button type="button" class="menu-item" @click="runMenu('move')">
+            <FolderInput :size="13" />
+            移动到…
+          </button>
+          <div class="my-1 h-px bg-[var(--border)]" />
+          <button type="button" class="menu-item !text-[var(--danger)]" @click="runMenu('delete')">
+            <Trash2 :size="13" />
+            删除
+          </button>
+        </template>
       </div>
     </Teleport>
 
@@ -262,6 +270,8 @@ const props = withDefaults(
     loading?: boolean
     error?: string
     selectedIds?: string[]
+    /** 只读模式（访客访问）：隐藏重命名 / 移动 / 删除等写操作 */
+    readonly?: boolean
     /** 排序字段由父组件持有，便于其它视图（如图片预览）复用同一排序结果 */
     sortKey?: SortKey
     sortDir?: SortDir
@@ -270,6 +280,7 @@ const props = withDefaults(
     loading: false,
     error: '',
     selectedIds: () => [],
+    readonly: false,
     sortKey: 'name',
     sortDir: 'asc',
   }

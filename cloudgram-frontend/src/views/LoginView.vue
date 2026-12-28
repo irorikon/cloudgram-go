@@ -57,6 +57,18 @@
         </div>
       </form>
 
+      <button
+        v-if="guestEnabled"
+        type="button"
+        class="btn-secondary mt-3 w-full py-2 text-sm"
+        :disabled="guestLoading"
+        @click="browseAsGuest"
+      >
+        <LoaderCircle v-if="guestLoading" :size="15" class="animate-spin" />
+        <Eye v-else :size="15" />
+        <span>以访客身份浏览（只读）</span>
+      </button>
+
       <div class="mt-6 flex items-center justify-center gap-4 text-[11px] text-[var(--text-muted)]">
         <RouterLink class="transition-colors hover:text-[var(--primary)]" to="/about">
           关于 CloudGram
@@ -77,16 +89,18 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LoaderCircle, TriangleAlert } from 'lucide-vue-next'
+import { Eye, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
 import AppLogo from '@/components/AppLogo.vue'
 import GithubIcon from '@/components/GithubIcon.vue'
 import { login } from '@/api/auth'
+import { useGuestStore } from '@/store/guest'
 import { errorMessage, toast } from '@/utils/toast'
 
 const route = useRoute()
 const router = useRouter()
+const guestStore = useGuestStore()
 
 const form = reactive({
   username: '',
@@ -95,6 +109,36 @@ const form = reactive({
 
 const loading = ref(false)
 const error = ref('')
+
+/** 管理员开启访客访问时，登录页提供只读浏览入口 */
+const guestEnabled = ref(false)
+const guestLoading = ref(false)
+
+async function refreshGuestStatus() {
+  guestEnabled.value = await guestStore.load(true)
+}
+
+async function browseAsGuest() {
+  if (guestLoading.value) {
+    return
+  }
+  guestLoading.value = true
+  try {
+    const enabled = await guestStore.load(true)
+    guestEnabled.value = enabled
+    if (!enabled) {
+      toast.warning('管理员未开启访客访问')
+      return
+    }
+    await router.replace('/')
+  } finally {
+    guestLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void refreshGuestStatus()
+})
 
 async function onSubmit() {
   if (loading.value) {

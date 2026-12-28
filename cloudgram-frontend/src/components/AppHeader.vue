@@ -11,7 +11,16 @@
 
       <div class="min-w-0 flex-1" />
 
-      <div ref="switcherRef" class="relative">
+      <div
+        v-if="isGuest"
+        class="flex max-w-[220px] items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface-low)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)]"
+        :title="guestScopeTitle"
+      >
+        <Lock :size="11" class="shrink-0 text-[var(--primary)]" />
+        <span class="truncate">{{ guestStore.channelName || '访客访问' }}</span>
+      </div>
+
+      <div v-if="!isGuest" ref="switcherRef" class="relative">
         <button
           type="button"
           class="flex max-w-[220px] items-center gap-2 rounded-md border px-2.5 py-1.5 text-[11px] transition-colors"
@@ -182,6 +191,7 @@
       </div>
 
       <button
+        v-if="!isGuest"
         type="button"
         class="btn-icon hidden sm:inline-flex"
         title="刷新登录状态"
@@ -202,55 +212,97 @@
         <Moon v-else :size="15" />
       </button>
 
-      <div class="hidden h-6 w-px bg-[var(--border)] sm:block" />
+      <button
+        v-if="isGuest"
+        type="button"
+        class="btn-primary"
+        title="登录后可管理文件与频道"
+        @click="goLogin"
+      >
+        <LogIn :size="13" />
+        <span>登录</span>
+      </button>
 
-      <div class="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          class="flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-high)]"
-          title="账户管理"
-          @click="accountOpen = true"
-        >
-          <span
-            class="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-high)] text-[11px] font-semibold text-[var(--primary)] uppercase"
-            :title="userStore.username"
-          >
-            {{ initial }}
-          </span>
-          <span class="hidden max-w-[120px] truncate text-xs text-[var(--text-secondary)] md:inline">
-            {{ userStore.username || '未登录' }}
-          </span>
-        </button>
-        <button type="button" class="btn-icon" title="退出登录" @click="onLogout">
-          <LogOut :size="15" />
-        </button>
-      </div>
+      <template v-else>
+        <div class="hidden h-6 w-px bg-[var(--border)] sm:block" />
+
+        <div class="flex shrink-0 items-center gap-2">
+          <div ref="userMenuRef" class="relative">
+            <button
+              type="button"
+              class="flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--surface-high)]"
+              :class="userMenuOpen ? 'bg-[var(--surface-high)]' : ''"
+              :aria-expanded="userMenuOpen"
+              aria-haspopup="menu"
+              title="用户设置"
+              @click="toggleUserMenu"
+            >
+              <span
+                class="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-high)] text-[11px] font-semibold text-[var(--primary)] uppercase"
+                :title="userStore.username"
+              >
+                {{ initial }}
+              </span>
+              <span class="hidden max-w-[120px] truncate text-xs text-[var(--text-secondary)] md:inline">
+                {{ userStore.username || '未登录' }}
+              </span>
+              <ChevronsUpDown :size="12" class="shrink-0 opacity-60" />
+            </button>
+
+            <div
+              v-if="userMenuOpen"
+              class="absolute right-0 z-40 mt-1.5 w-44 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] p-1 shadow-xl shadow-black/50"
+              role="menu"
+            >
+              <button type="button" class="menu-item" role="menuitem" @click="openAccount">
+                <UserCog :size="13" />
+                用户设置
+              </button>
+              <button type="button" class="menu-item" role="menuitem" @click="openSystemSettings">
+                <SlidersHorizontal :size="13" />
+                系统设置
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="btn-icon" title="退出登录" @click="onLogout">
+            <LogOut :size="15" />
+          </button>
+        </div>
+      </template>
 
       <AccountModal v-model="accountOpen" />
+      <SystemSettingsModal v-model="systemSettingsOpen" />
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   Check,
   ChevronsUpDown,
   LoaderCircle,
+  Lock,
+  LogIn,
   LogOut,
   Moon,
   Plus,
   RefreshCw,
   Server,
   Settings,
+  SlidersHorizontal,
   Sun,
+  UserCog,
 } from 'lucide-vue-next'
 import { listChannels } from '@/api/channel'
 import { logout as logoutApi, refreshToken } from '@/api/auth'
 import AccountModal from '@/components/AccountModal.vue'
 import AppLogo from '@/components/AppLogo.vue'
+import SystemSettingsModal from '@/components/SystemSettingsModal.vue'
 import { useChannelStore } from '@/store/channel'
+import { useGuestStore } from '@/store/guest'
 import { useUserStore } from '@/store/user'
 import type { ChannelItem } from '@/types'
 import { useTheme } from '@/utils/theme'
@@ -262,10 +314,28 @@ const emit = defineEmits<{
 
 const userStore = useUserStore()
 const channelStore = useChannelStore()
+const guestStore = useGuestStore()
+const route = useRoute()
+const router = useRouter()
 const { theme, toggleTheme } = useTheme()
 
 const refreshing = ref(false)
 const accountOpen = ref(false)
+const systemSettingsOpen = ref(false)
+
+/** 未登录用户进入首页即为访客只读浏览（路由守卫已确认访客访问开启） */
+const isGuest = computed(() => !userStore.isLoggedIn)
+
+/** 访客可浏览范围的说明，用于悬浮提示 */
+const guestScopeTitle = computed(() => {
+  const channel = guestStore.channelName || '访客频道'
+  const scope = guestStore.directory ? `目录 ${guestStore.directory}` : '整个频道'
+  return `访客只读浏览：${channel} · ${scope}`
+})
+
+/** 用户下拉菜单（用户设置 / 系统设置） */
+const userMenuRef = ref<HTMLElement | null>(null)
+const userMenuOpen = ref(false)
 
 const initial = computed(() => (userStore.username || '?').slice(0, 1).toUpperCase())
 
@@ -296,12 +366,45 @@ async function loadChannels() {
 function toggleSwitcher() {
   switcherOpen.value = !switcherOpen.value
   if (switcherOpen.value) {
+    userMenuOpen.value = false
     void loadChannels()
   }
 }
 
 function closeSwitcher() {
   switcherOpen.value = false
+}
+
+function toggleUserMenu() {
+  userMenuOpen.value = !userMenuOpen.value
+  if (userMenuOpen.value) {
+    closeSwitcher()
+  }
+}
+
+function closeUserMenu() {
+  userMenuOpen.value = false
+}
+
+function openAccount() {
+  closeUserMenu()
+  accountOpen.value = true
+}
+
+function openSystemSettings() {
+  closeUserMenu()
+  systemSettingsOpen.value = true
+}
+
+function goLogin() {
+  void router.push({
+    name: 'login',
+    query: {
+      // login=1 表示用户主动要求登录，避免被访客访问的自动跳转拦回文件列表
+      login: '1',
+      ...(route.fullPath && route.fullPath !== '/' ? { redirect: route.fullPath } : {}),
+    },
+  })
 }
 
 function onSwitch(item: ChannelItem) {
@@ -324,18 +427,19 @@ function openManage() {
 }
 
 function onDocumentPointerDown(event: PointerEvent) {
-  if (!switcherOpen.value) {
-    return
-  }
   const target = event.target as Node | null
-  if (target && switcherRef.value && !switcherRef.value.contains(target)) {
+  if (switcherOpen.value && target && switcherRef.value && !switcherRef.value.contains(target)) {
     closeSwitcher()
+  }
+  if (userMenuOpen.value && target && userMenuRef.value && !userMenuRef.value.contains(target)) {
+    closeUserMenu()
   }
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     closeSwitcher()
+    closeUserMenu()
   }
 }
 

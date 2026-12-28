@@ -9,4 +9,6 @@ type ApiGroup struct {
 
 var (
 	telegramService = service.ServiceGroupApp.TelegramServiceGroup.TelegramBotService
+	channelService  = service.ServiceGroupApp.ChannelServiceGroup.ChannelService
+	settingsService = service.ServiceGroupApp.SettingsServiceGroup.SettingsService
 )

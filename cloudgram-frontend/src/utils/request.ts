@@ -63,7 +63,12 @@ axiosInstance.interceptors.request.use(
 
 function handleUnauthorized() {
   const userStore = useUserStore()
+  const hadToken = Boolean(userStore.token)
   userStore.clearUser()
+  // 访客（未持有令牌）请求收到 401 时交给调用方展示错误，避免误报“登录已过期”或跳转登录页
+  if (!hadToken) {
+    return
+  }
   const current = router.currentRoute.value
   if (current.name === 'login') {
     return

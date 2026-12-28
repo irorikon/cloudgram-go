@@ -32,6 +32,18 @@ type UpdateAccountRequest struct {
 	NewPassword     string `json:"new_password,omitempty"`
 }
 
+// GuestAccessRequest 访客访问配置
+type GuestAccessRequest struct {
+	Enabled   bool   `json:"enabled"`
+	ChannelID int64  `json:"channel_id,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// SettingsRequest 系统设置更新请求
+type SettingsRequest struct {
+	Guest GuestAccessRequest `json:"guest"`
+}
+
 // FileRequest 文件列表请求
 type FileRequest struct {
 	Active       string   `json:"active,omitempty"`

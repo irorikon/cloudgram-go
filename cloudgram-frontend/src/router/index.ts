@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useGuestStore } from '@/store/guest'
 import { useUserStore } from '@/store/user'
 
 const router = createRouter({
@@ -33,20 +34,33 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const userStore = useUserStore()
+  const guestStore = useGuestStore()
   // 本地记录的过期时间已到：清理登录态并按未登录处理，避免带着过期令牌发起请求
   if (userStore.isLoggedIn && userStore.isExpired) {
     userStore.clearUser()
   }
   if (to.meta.requiresAuth && !userStore.isLoggedIn) {
+    // 未登录时确认访客访问是否开启：开启则进入只读的访客视图，否则跳转登录页
+    if (await guestStore.load()) {
+      return
+    }
     return {
       name: 'login',
       query: to.fullPath !== '/' && to.fullPath !== '/home' ? { redirect: to.fullPath } : undefined,
     }
   }
-  if (to.name === 'login' && userStore.isLoggedIn) {
-    return { name: 'home' }
+  if (to.name === 'login') {
+    if (userStore.isLoggedIn) {
+      return { name: 'home' }
+    }
+    // 访客访问开启时默认直接进入只读文件列表，仅当用户主动点击「登录」（query.login=1）才展示登录页
+    const manualLogin = to.query.login === '1'
+    if (!manualLogin && (await guestStore.load())) {
+      const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : ''
+      return redirect.startsWith('/') && !redirect.startsWith('/login') ? redirect : { name: 'home' }
+    }
   }
 })
 

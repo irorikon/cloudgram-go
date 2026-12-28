@@ -30,6 +30,7 @@ func Routers() *gin.Engine {
 	channelRouter := router.RouterGroup.ChannelRouter
 	downloadRouter := router.RouterGroup.DownloadRouter
 	fileRouter := router.RouterGroup.FileRouter
+	guestRouter := router.RouterGroup.GuestRouter
 	systemRouter := router.RouterGroup.SystemRouter
 	uploadRouter := router.RouterGroup.UploadRouter
 
@@ -52,6 +53,7 @@ func Routers() *gin.Engine {
 	{
 		systemRouter.InitSystemRouter(PublicGroup)
 		baseRouter.InitBaseRouter(PublicGroup)
+		guestRouter.InitGuestRouter(PublicGroup)
 	}
 	{
 		authRouter.InitAuthRouter(PrivateGroup)

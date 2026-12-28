@@ -12,12 +12,20 @@
       <div class="border-b border-[var(--border)] bg-[var(--surface-low)]">
         <div class="app-container flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4">
           <PathBreadcrumb :crumbs="breadcrumbStore.crumbs" @navigate="onNavigate" />
+          <span
+            v-if="isGuest"
+            class="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--primary)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--primary)]"
+            title="访客模式仅可浏览与下载当前目录中的内容"
+          >
+            <Lock :size="10" />
+            访客只读
+          </span>
           <div class="ml-auto flex shrink-0 items-center gap-1.5">
-            <button type="button" class="btn-primary" @click="uploadOpen = true">
+            <button v-if="!isGuest" type="button" class="btn-primary" @click="uploadOpen = true">
               <Upload :size="13" />
               <span>上传</span>
             </button>
-            <button type="button" class="btn-secondary" @click="newFolderOpen = true">
+            <button v-if="!isGuest" type="button" class="btn-secondary" @click="newFolderOpen = true">
               <FolderPlus :size="13" />
               <span class="max-sm:hidden">新建文件夹</span>
             </button>
@@ -44,6 +52,7 @@
               :files="files"
               :loading="loading"
               :error="error"
+              :readonly="isGuest"
               @open="onFileOpen"
               @preview="onPreview"
               @download="onDownload"
@@ -57,7 +66,7 @@
       </div>
 
       <div
-        v-if="dragActive"
+        v-if="dragActive && !isGuest"
         class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[var(--primary)]/10 p-4"
       >
         <div
@@ -140,7 +149,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CircleX, CloudUpload, FolderPlus, LoaderCircle, RefreshCw, Upload } from 'lucide-vue-next'
+import { CircleX, CloudUpload, FolderPlus, LoaderCircle, Lock, RefreshCw, Upload } from 'lucide-vue-next'
 import AppFooter from '@/components/AppFooter.vue'
 import AppHeader from '@/components/AppHeader.vue'
 import ChannelModal from '@/components/ChannelModal.vue'
@@ -158,6 +167,8 @@ import { listChannels } from '@/api/channel'
 import { getFileById, getFilesByParentId } from '@/api/file'
 import { useBreadcrumbStore } from '@/store/breadcrumb'
 import { useChannelStore } from '@/store/channel'
+import { useGuestStore } from '@/store/guest'
+import { useUserStore } from '@/store/user'
 import type { ChannelItem, FileItem } from '@/types'
 import type { BreadcrumbItem } from '@/types/breadcrumb'
 import { downloadFile } from '@/utils/download'
@@ -172,6 +183,8 @@ const route = useRoute()
 const router = useRouter()
 const breadcrumbStore = useBreadcrumbStore()
 const channelStore = useChannelStore()
+const guestStore = useGuestStore()
+const userStore = useUserStore()
 
 const files = ref<FileItem[]>([])
 const loading = ref(true)
@@ -223,8 +236,16 @@ let lastChannelId = 0
 /** 频道列表校准完成前不加载文件，避免用错误的频道发起请求 */
 const channelReady = ref(false)
 
-/** 当前频道 ID，0 表示尚未选择频道 */
-const activeChannelId = computed(() => channelStore.channel?.channelId ?? 0)
+/** 未登录用户进入首页即为访客只读浏览（路由守卫已确认访客访问开启） */
+const isGuest = computed(() => !userStore.isLoggedIn)
+
+/** 当前频道 ID：访客模式下来自管理员配置的访客范围，0 表示不可用 */
+const activeChannelId = computed(() =>
+  isGuest.value ? guestStore.channelId : (channelStore.channel?.channelId ?? 0)
+)
+
+/** 访客可浏览的根目录 ID，空字符串表示频道根目录 */
+const guestRootId = computed(() => (isGuest.value ? guestStore.directoryId : ''))
 
 /** URL 路径中的当前目录 ID，根目录时为空字符串 */
 const routeFolderId = computed(() => {
@@ -276,8 +297,15 @@ async function loadFiles() {
   }
 }
 
-/** 通过 parent_id 逐级回溯，重建「根 → 当前目录」的路径链，并校验目录属于当前频道 */
-async function fetchCrumbChain(folderId: string, channelId: number): Promise<BreadcrumbItem[]> {
+/**
+ * 通过 parent_id 逐级回溯，重建「根 → 当前目录」的路径链，并校验目录属于当前频道。
+ * stopAtId 非空时（访客访问的根目录）回溯到该目录即停止，不暴露其上层路径。
+ */
+async function fetchCrumbChain(
+  folderId: string,
+  channelId: number,
+  stopAtId = ''
+): Promise<BreadcrumbItem[]> {
   const chain: BreadcrumbItem[] = []
   const visited = new Set<string>()
   let cursor = folderId
@@ -294,6 +322,9 @@ async function fetchCrumbChain(folderId: string, channelId: number): Promise<Bre
       throw new Error('该目录不属于当前频道')
     }
     chain.unshift({ id: detail.id, name: detail.name })
+    if (cursor === stopAtId) {
+      break
+    }
     cursor = detail.parent_id || ''
   }
   return chain
@@ -309,19 +340,24 @@ async function syncFromRoute() {
     return
   }
   const seq = ++syncSeq
-  const folderId = routeFolderId.value
   const channelId = activeChannelId.value
   selectedIds.value = []
 
   if (!channelId) {
-    // 没有任何可用频道：清空列表并提示配置
+    // 没有任何可用频道（访客模式下表示访客访问配置已失效）：清空列表并提示
     breadcrumbStore.resetCrumbs()
     loadSeq += 1
     files.value = []
     loading.value = false
-    error.value = '还没有可用的 Telegram 频道，请点击右上角频道按钮新建或选择频道'
+    error.value = isGuest.value
+      ? '访客访问未开启或配置已失效，请登录后使用'
+      : '还没有可用的 Telegram 频道，请点击右上角频道按钮新建或选择频道'
     return
   }
+
+  // 访客访问以管理员配置的目录为根，未配置目录时为频道根目录
+  const rootId = guestRootId.value
+  const folderId = routeFolderId.value || rootId
 
   if (breadcrumbStore.currentId !== folderId) {
     if (!folderId) {
@@ -330,7 +366,7 @@ async function syncFromRoute() {
       breadcrumbStore.navigateToId(folderId)
     } else {
       try {
-        const chain = await fetchCrumbChain(folderId, channelId)
+        const chain = await fetchCrumbChain(folderId, channelId, rootId)
         if (seq !== syncSeq) {
           return
         }
@@ -341,9 +377,10 @@ async function syncFromRoute() {
         }
         toast.error(errorMessage(err, '目录不存在或已被删除'))
         breadcrumbStore.resetCrumbs()
-        if (folderId) {
+        if (folderId && folderId === routeFolderId.value) {
           void router.replace({ name: 'home' })
         } else {
+          // 访客根目录本身不可用时仍加载一次，把服务端错误展示在列表区域
           await loadFiles()
         }
         return
@@ -358,10 +395,20 @@ async function syncFromRoute() {
 }
 
 /**
- * 用服务端频道列表校准当前频道：
- * 本地缓存的频道仍存在则保留，否则回退到列表中的第一个频道，列表为空则清空。
+ * 校准当前频道：
+ * 访客模式下频道来自管理员配置的访客范围，不读取 / 不写入本地频道偏好；
+ * 管理端则用服务端频道列表校准，本地缓存的频道仍存在则保留，否则回退到列表中的第一个频道。
  */
 async function ensureChannel() {
+  if (isGuest.value) {
+    await guestStore.load()
+    breadcrumbStore.setRootName(guestStore.directory ? '访客目录' : '根目录')
+    lastChannelId = activeChannelId.value
+    channelReady.value = true
+    void syncFromRoute()
+    return
+  }
+  breadcrumbStore.setRootName('根目录')
   try {
     const list = (await listChannels()) ?? []
     const current = channelStore.channel
@@ -393,7 +440,9 @@ function onNavigate(index: number) {
   if (!crumb || index === breadcrumbStore.crumbs.length - 1) {
     return
   }
-  if (crumb.id === routeFolderId.value) {
+  // 根节点在访客模式下指向访客可浏览的根目录
+  const currentId = routeFolderId.value || guestRootId.value
+  if (crumb.id === currentId) {
     return
   }
   void router.push(folderLocation(crumb.id))
@@ -441,6 +490,9 @@ function onDownload(list: FileItem[]) {
 }
 
 function onRename(file: FileItem) {
+  if (isGuest.value) {
+    return
+  }
   renameTarget.value = file
   renameOpen.value = true
 }
@@ -456,7 +508,7 @@ function onRenamed(payload: { id: string; name: string }) {
 }
 
 function onMove(list: FileItem[]) {
-  if (list.length === 0) {
+  if (isGuest.value || list.length === 0) {
     return
   }
   moveTargets.value = list
@@ -469,7 +521,7 @@ function onMoved() {
 }
 
 function onDelete(list: FileItem[]) {
-  if (list.length === 0) {
+  if (isGuest.value || list.length === 0) {
     return
   }
   deleteTargets.value = list
@@ -494,7 +546,7 @@ function hasDraggedFiles(event: DragEvent): boolean {
 }
 
 function onDragEnter(event: DragEvent) {
-  if (!hasDraggedFiles(event) || dropUploadActive.value) {
+  if (isGuest.value || !hasDraggedFiles(event) || dropUploadActive.value) {
     return
   }
   dragDepth += 1
@@ -506,7 +558,7 @@ function onDragOver(event: DragEvent) {
     return
   }
   if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = dropUploadActive.value ? 'none' : 'copy'
+    event.dataTransfer.dropEffect = dropUploadActive.value || isGuest.value ? 'none' : 'copy'
   }
 }
 
@@ -525,6 +577,10 @@ async function onDrop(event: DragEvent) {
   dragActive.value = false
   const transfer = event.dataTransfer
   if (!transfer) {
+    return
+  }
+  if (isGuest.value) {
+    toast.warning('访客模式仅支持浏览与下载，登录后才能上传文件')
     return
   }
   if (dropUploadActive.value) {

@@ -149,6 +149,37 @@ func (f *FileService) GetFoldersByParentId(channelID int64, parentID *uuid.UUID)
 	return f.listFiles(channelID, parentID, true)
 }
 
+// IsWithinDirectory 判断文件是否位于指定频道、指定目录的子树内。
+// ancestorID 为 nil 表示频道根目录，此时只要求文件属于该频道。
+func (f *FileService) IsWithinDirectory(file *model.File, channelID int64, ancestorID *uuid.UUID) bool {
+	if file == nil || channelID == 0 || file.ChannelID != channelID {
+		return false
+	}
+	if ancestorID == nil {
+		return true
+	}
+	if file.ID == *ancestorID {
+		return true
+	}
+	if file.ParentID == nil {
+		return false
+	}
+
+	// 沿父目录向上回溯，数据异常（父目录缺失或出现环）时按不在范围内处理
+	currentID := *file.ParentID
+	for depth := 0; depth < 64; depth++ {
+		if currentID == *ancestorID {
+			return true
+		}
+		parent, err := f.GetFileInfo(currentID)
+		if err != nil || parent.ParentID == nil {
+			return false
+		}
+		currentID = *parent.ParentID
+	}
+	return false
+}
+
 // GetFileInfo 根据ID获取文件信息
 func (f *FileService) GetFileInfo(fileID uuid.UUID) (*model.File, error) {
 	var file model.File

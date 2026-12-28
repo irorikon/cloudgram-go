@@ -46,6 +46,11 @@ func (f *FileApi) Stream(c *gin.Context) {
 		return
 	}
 
+	f.streamFile(c, file)
+}
+
+// streamFile 输出文件内容：支持 Range 请求（浏览器内预览、音视频拖动、断点续传），?download=1 时以附件形式下载
+func (f *FileApi) streamFile(c *gin.Context, file *model.File) {
 	chunks, err := fileChunkService.GetFileChunksByFileIDs([]uuid.UUID{file.ID})
 	if err != nil {
 		response.FailWithMessage("failed to get file chunks", c)

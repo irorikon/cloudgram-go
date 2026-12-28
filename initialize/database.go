@@ -76,6 +76,7 @@ func RegisterTables() {
 		model.File{},
 		model.FileChunk{},
 		model.TempChunk{},
+		model.Setting{},
 	)
 	if err != nil {
 		logger.SysErrorF("register table failed: %v", err)

@@ -4,6 +4,7 @@ import (
 	"github.com/irorikon/cloudgram-go/service/account"
 	"github.com/irorikon/cloudgram-go/service/channel"
 	"github.com/irorikon/cloudgram-go/service/file"
+	"github.com/irorikon/cloudgram-go/service/settings"
 	"github.com/irorikon/cloudgram-go/service/telegram"
 )
 
@@ -14,4 +15,5 @@ type ServiceGroup struct {
 	FileServiceGroup     file.ServiceGroup
 	TelegramServiceGroup telegram.ServiceGroup
 	ChannelServiceGroup  channel.ServiceGroup
+	SettingsServiceGroup settings.ServiceGroup
 }
