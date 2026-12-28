@@ -62,9 +62,9 @@
 
 <script setup lang="ts">
 import { ArrowLeft, BookOpen, FolderTree, Github, HardDrive, Shield, Zap } from 'lucide-vue-next'
+import { version } from '../../package.json'
 import AppLogo from '@/components/AppLogo.vue'
 
-const version = '1.2.1'
 const year = new Date().getFullYear()
 
 const features = [

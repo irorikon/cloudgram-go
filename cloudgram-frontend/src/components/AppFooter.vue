@@ -37,6 +37,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Github, Info } from 'lucide-vue-next'
+import { version } from '../../package.json'
 import AppLogo from '@/components/AppLogo.vue'
 
 const props = withDefaults(
@@ -49,8 +50,6 @@ const props = withDefaults(
     folderCount: 0,
   }
 )
-
-const version = '1.2.1'
 
 const summary = computed(() => `${props.folderCount} 个文件夹 · ${props.fileCount} 个文件`)
 </script>
