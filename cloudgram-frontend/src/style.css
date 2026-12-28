@@ -318,6 +318,16 @@
   transform: scale(0.97) translateY(6px);
 }
 
+/* 图片查看器动画 */
+.viewer-enter-active,
+.viewer-leave-active {
+  transition: opacity 0.18s ease;
+}
+.viewer-enter-from,
+.viewer-leave-to {
+  opacity: 0;
+}
+
 /* Toast 动画 */
 .toast-enter-active,
 .toast-leave-active {
@@ -334,6 +344,11 @@
 @media (prefers-reduced-motion: reduce) {
   .toast-enter-active,
   .toast-leave-active {
+    transition: none;
+  }
+
+  .viewer-enter-active,
+  .viewer-leave-active {
     transition: none;
   }
 }

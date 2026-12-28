@@ -39,6 +39,8 @@
           <div class="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
             <FileList
               v-model:selected-ids="selectedIds"
+              v-model:sort-key="sortKey"
+              v-model:sort-dir="sortDir"
               :files="files"
               :loading="loading"
               :error="error"
@@ -131,6 +133,7 @@
     <DeleteModal v-model="deleteOpen" :files="deleteTargets" @deleted="onDeleted" />
     <DownloadModal v-model="downloadOpen" :files="downloadTargets" />
     <FilePreviewModal v-model="previewOpen" :file="previewFile" />
+    <ImageViewer v-model="imageViewerOpen" :files="imageFiles" :start-id="imageStartId" />
   </div>
 </template>
 
@@ -145,6 +148,7 @@ import DeleteModal from '@/components/DeleteModal.vue'
 import DownloadModal from '@/components/DownloadModal.vue'
 import FileList from '@/components/FileList.vue'
 import FilePreviewModal from '@/components/FilePreviewModal.vue'
+import ImageViewer from '@/components/ImageViewer.vue'
 import MoveModal from '@/components/MoveModal.vue'
 import NewFolderModal from '@/components/NewFolderModal.vue'
 import PathBreadcrumb from '@/components/PathBreadcrumb.vue'
@@ -159,6 +163,9 @@ import type { BreadcrumbItem } from '@/types/breadcrumb'
 import { downloadFile } from '@/utils/download'
 import { collectDropEntries, runDropUpload } from '@/utils/dropUpload'
 import type { DropUploadProgress, DropUploadResult } from '@/utils/dropUpload'
+import { resolveFileKind } from '@/utils/fileType'
+import { sortFiles } from '@/utils/fileSort'
+import type { SortDir, SortKey } from '@/utils/fileSort'
 import { errorMessage, toast } from '@/utils/toast'
 
 const route = useRoute()
@@ -185,6 +192,14 @@ const moveTargets = ref<FileItem[]>([])
 const deleteTargets = ref<FileItem[]>([])
 const downloadTargets = ref<FileItem[]>([])
 const previewFile = ref<FileItem | null>(null)
+
+/** 列表排序状态：由本组件持有，使图片查看器与列表保持同一顺序 */
+const sortKey = ref<SortKey>('name')
+const sortDir = ref<SortDir>('asc')
+
+/** 图片查看器：打开时定位到指定图片，可在当前目录的图片之间左右切换 */
+const imageViewerOpen = ref(false)
+const imageStartId = ref<string | null>(null)
 
 /** 拖入上传：拖拽中的高亮遮罩与上传进度面板状态 */
 const dragActive = ref(false)
@@ -222,6 +237,13 @@ const parentId = computed(() => breadcrumbStore.currentId || null)
 const folderCount = computed(() => files.value.filter((file) => file.is_dir).length)
 
 const fileCount = computed(() => files.value.length - folderCount.value)
+
+/** 与文件列表显示顺序一致的图片文件集合，供图片查看器左右切换 */
+const imageFiles = computed(() =>
+  sortFiles(files.value, sortKey.value, sortDir.value).filter(
+    (file) => !file.is_dir && resolveFileKind(false, file.name, file.mime_type).preview === 'image'
+  )
+)
 
 /** 当前所在目录名称（用于拖入提示 / 进度面板标题） */
 const currentFolderName = computed(() => breadcrumbStore.currentName)
@@ -386,11 +408,20 @@ function onFileOpen(file: FileItem) {
     void router.push(folderLocation(file.id))
     return
   }
-  previewFile.value = file
-  previewOpen.value = true
+  openPreview(file)
 }
 
 function onPreview(file: FileItem) {
+  openPreview(file)
+}
+
+/** 统一预览入口：图片使用支持左右切换 / 缩放 / 旋转的查看器，其它类型使用通用预览弹窗 */
+function openPreview(file: FileItem) {
+  if (!file.is_dir && resolveFileKind(false, file.name, file.mime_type).preview === 'image') {
+    imageStartId.value = file.id
+    imageViewerOpen.value = true
+    return
+  }
   previewFile.value = file
   previewOpen.value = true
 }

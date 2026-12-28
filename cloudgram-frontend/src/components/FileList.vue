@@ -250,10 +250,10 @@ import {
 } from 'lucide-vue-next'
 import type { FileItem } from '@/types'
 import { canPreview as canPreviewFile, resolveFileKind } from '@/utils/fileType'
+import { sortFiles } from '@/utils/fileSort'
+import type { SortDir, SortKey } from '@/utils/fileSort'
 import { formatDate, formatSize } from '@/utils/format'
 
-type SortKey = 'name' | 'size' | 'updated'
-type SortDir = 'asc' | 'desc'
 type MenuAction = 'open' | 'preview' | 'download' | 'rename' | 'move' | 'delete'
 
 const props = withDefaults(
@@ -262,16 +262,23 @@ const props = withDefaults(
     loading?: boolean
     error?: string
     selectedIds?: string[]
+    /** 排序字段由父组件持有，便于其它视图（如图片预览）复用同一排序结果 */
+    sortKey?: SortKey
+    sortDir?: SortDir
   }>(),
   {
     loading: false,
     error: '',
     selectedIds: () => [],
+    sortKey: 'name',
+    sortDir: 'asc',
   }
 )
 
 const emit = defineEmits<{
   (e: 'update:selectedIds', ids: string[]): void
+  (e: 'update:sortKey', key: SortKey): void
+  (e: 'update:sortDir', dir: SortDir): void
   (e: 'open', file: FileItem): void
   (e: 'preview', file: FileItem): void
   (e: 'download', files: FileItem[]): void
@@ -280,9 +287,6 @@ const emit = defineEmits<{
   (e: 'delete', files: FileItem[]): void
   (e: 'refresh'): void
 }>()
-
-const sortKey = ref<SortKey>('name')
-const sortDir = ref<SortDir>('asc')
 
 const menu = ref<{ x: number; y: number; file: FileItem } | null>(null)
 const menuEl = ref<HTMLElement | null>(null)
@@ -301,24 +305,7 @@ const someSelected = computed(
   () => !allSelected.value && props.files.some((file) => selectedSet.value.has(file.id))
 )
 
-const sortedFiles = computed(() => {
-  const direction = sortDir.value === 'asc' ? 1 : -1
-  return [...props.files].sort((a, b) => {
-    // 文件夹始终排在前面
-    if (a.is_dir !== b.is_dir) {
-      return a.is_dir ? -1 : 1
-    }
-    if (sortKey.value === 'size') {
-      return ((a.size ?? 0) - (b.size ?? 0)) * direction
-    }
-    if (sortKey.value === 'updated') {
-      const timeA = new Date(a.UpdatedAt || a.CreatedAt || 0).getTime()
-      const timeB = new Date(b.UpdatedAt || b.CreatedAt || 0).getTime()
-      return (timeA - timeB) * direction
-    }
-    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }) * direction
-  })
-})
+const sortedFiles = computed(() => sortFiles(props.files, props.sortKey, props.sortDir))
 
 function kindOf(file: FileItem) {
   return resolveFileKind(file.is_dir, file.name, file.mime_type)
@@ -329,12 +316,12 @@ function canPreview(file: FileItem) {
 }
 
 function toggleSort(key: SortKey) {
-  if (sortKey.value === key) {
-    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  if (props.sortKey === key) {
+    emit('update:sortDir', props.sortDir === 'asc' ? 'desc' : 'asc')
     return
   }
-  sortKey.value = key
-  sortDir.value = key === 'updated' ? 'desc' : 'asc'
+  emit('update:sortKey', key)
+  emit('update:sortDir', key === 'updated' ? 'desc' : 'asc')
 }
 
 function toggleSelect(id: string) {
