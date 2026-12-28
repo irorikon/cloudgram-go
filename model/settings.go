@@ -3,6 +3,9 @@ package model
 // SettingKeyGuestAccess 访客访问配置在 settings 表中的键名
 const SettingKeyGuestAccess = "guest_access"
 
+// SettingKeyJWTSecret 自动生成的 JWT 签名密钥在 settings 表中的键名（未配置或配置为弱密钥时使用）
+const SettingKeyJWTSecret = "jwt_secret"
+
 // Setting 系统设置键值表：Value 为 JSON 文本，便于后续扩展新的配置项
 type Setting struct {
 	BaseModel

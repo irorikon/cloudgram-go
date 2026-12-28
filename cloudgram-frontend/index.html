@@ -6,21 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>CloudGram</title>
-    <script>
-      // 首屏应用主题，避免加载完成前闪烁：优先本地保存的选择，否则跟随设备系统外观
-      ;(function () {
-        try {
-          var stored = localStorage.getItem('cloudgram-theme')
-          var theme =
-            stored === 'light' || stored === 'dark'
-              ? stored
-              : window.matchMedia('(prefers-color-scheme: light)').matches
-                ? 'light'
-                : 'dark'
-          document.documentElement.dataset.theme = theme
-        } catch (e) {}
-      })()
-    </script>
+    <script src="/theme-init.js"></script>
     <style>
       html,
       body {

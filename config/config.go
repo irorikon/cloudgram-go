@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,9 @@ type Config struct {
 type ServerConfig struct {
 	Listen string `yaml:"listen" json:"listen"` // 监听地址，例如 :5244
 	Debug  bool   `yaml:"debug" json:"debug"`   // 调试模式
+	// TrustedProxies 可信反向代理的 IP/CIDR 列表：只有来自这些地址的请求才采用
+	// X-Forwarded-For / X-Real-IP 作为客户端 IP（用于限流与日志）；留空表示不信任任何代理头
+	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
 }
 
 // AuthConfig 初始账户相关配置：
@@ -66,10 +70,34 @@ type LogConfig struct {
 
 // JWTConfig JWT 相关配置
 type JWTConfig struct {
+	// Secret JWT 签名密钥：留空时启动阶段自动生成随机密钥并保存到数据库（推荐）；
+	// 手动设置时请使用不少于 32 位的随机字符串，弱密钥会被自动生成的密钥替换
 	Secret      string `yaml:"secret" json:"secret"`             // JWT 签名密钥
 	ExpiresTime string `yaml:"expires_time" json:"expires_time"` // JWT 过期时间，例如 24h、30m、7d
 	BufferTime  string `yaml:"buffer_time" json:"buffer_time"`   // JWT 缓冲时间，例如 1h
 	Issuer      string `yaml:"issuer" json:"issuer"`             // JWT 签发者
+}
+
+// MinJWTSecretLength JWT 签名密钥最小长度：HS256 建议使用 256 位（32 字节）随机值
+const MinJWTSecretLength = 32
+
+// weakJWTSecrets 历史版本与示例文档中出现过的占位密钥，视为弱密钥
+var weakJWTSecrets = map[string]bool{
+	"cloudgram-secret-key": true,
+	"your_jwt_secret_key":  true,
+	"changeme":             true,
+	"secret":               true,
+	"jwt-secret":           true,
+}
+
+// IsWeakJWTSecret 判断 JWT 密钥是否过弱：留空、长度不足或仍是默认占位值。
+// 弱密钥不阻止启动，由启动流程改用自动生成的随机密钥（保存在数据库），避免令牌被伪造
+func IsWeakJWTSecret(secret string) bool {
+	trimmed := strings.TrimSpace(secret)
+	if len(trimmed) < MinJWTSecretLength {
+		return true
+	}
+	return weakJWTSecrets[strings.ToLower(trimmed)]
 }
 
 var (
@@ -89,16 +117,10 @@ var (
 	ConcurrencyControl = &singleflight.Group{}
 )
 
-// 自定义跨域请求配置 写死
-var GlobalCorsConfig []WhiteListConfig = []WhiteListConfig{
-	{
-		AllowOrigin:      "*",
-		AllowCredentials: true,
-		AllowHeaders:     "*",
-		AllowMethods:     "*",
-		ExposeHeaders:    "*",
-	},
-}
+// GlobalCorsConfig 跨域来源白名单（配合 middleware.CorsWithConfig 使用）。
+// 默认不允许任何跨域来源：前端由本服务同源托管，不需要跨域；
+// 如需前后端分离部署，请在此列出允许的来源（含协议与端口，例如 http://localhost:5174）
+var GlobalCorsConfig []WhiteListConfig
 
 type WhiteListConfig struct {
 	AllowOrigin      string `mapstructure:"allow_origin,omitempty" yaml:"allow_origin,omitempty" json:"allow_origin,omitempty"`
@@ -112,8 +134,9 @@ type WhiteListConfig struct {
 func DefaultConfig() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Listen: ":5244",
-			Debug:  false,
+			Listen:         ":5244",
+			Debug:          false,
+			TrustedProxies: []string{},
 		},
 		Auth: AuthConfig{
 			User:     DefaultAuthUser,
@@ -130,7 +153,8 @@ func DefaultConfig() *Config {
 			Path: "",
 		},
 		JWT: JWTConfig{
-			Secret:      "cloudgram-secret-key",
+			// 默认留空：启动阶段自动生成随机密钥并保存到数据库，避免内置默认密钥被用来伪造令牌
+			Secret:      "",
 			ExpiresTime: "24h",
 			BufferTime:  "1h",
 			Issuer:      "CloudGram-Go",
@@ -143,14 +167,20 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Server.Listen) == "" {
 		return errors.New("server.listen 不能为空")
 	}
+	for _, proxy := range c.Server.TrustedProxies {
+		if strings.TrimSpace(proxy) == "" {
+			return errors.New("server.trusted_proxies 不能包含空值")
+		}
+		if _, _, err := net.ParseCIDR(proxy); err != nil && net.ParseIP(proxy) == nil {
+			return fmt.Errorf("server.trusted_proxies 含非法地址 %q（需为 IP 或 CIDR）", proxy)
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(c.Database.Type)) {
 	case "sqlite", "mysql", "postgres":
 	default:
 		return fmt.Errorf("database.type 不支持: %q（可选 sqlite、mysql、postgres）", c.Database.Type)
 	}
-	if strings.TrimSpace(c.JWT.Secret) == "" {
-		return errors.New("jwt.secret 不能为空")
-	}
+	// jwt.secret 允许留空或为弱密钥：启动时会自动生成随机密钥并保存到数据库
 	return nil
 }
 
@@ -227,10 +257,14 @@ func defaultConfigComments() yaml.CommentMap {
 		return yaml.HeadComment(padded...)
 	}
 	return yaml.CommentMap{
-		"$":                    {head("CloudGram-GO 配置文件", "命令行参数优先于本文件；文件中未配置的字段使用内置默认值")},
-		"$.server":             {head("WEB 服务配置")},
-		"$.server.listen":      {head("监听地址，例如 :5244")},
-		"$.server.debug":       {head("调试模式，true 时输出 gin 访问日志")},
+		"$":               {head("CloudGram-GO 配置文件", "命令行参数优先于本文件；文件中未配置的字段使用内置默认值")},
+		"$.server":        {head("WEB 服务配置")},
+		"$.server.listen": {head("监听地址，例如 :5244")},
+		"$.server.debug":  {head("调试模式，true 时输出 gin 访问日志")},
+		"$.server.trusted_proxies": {head(
+			"可信反向代理的 IP/CIDR 列表，例如 [\"127.0.0.1\"]；只有来自这些地址的请求才会采用 X-Forwarded-For / X-Real-IP",
+			"留空表示不信任任何代理头（客户端 IP 取 TCP 对端地址），避免伪造 X-Forwarded-For 绕过限流",
+		)},
 		"$.auth":               {head("初始账户配置：首次启动创建账户，显式配置的密码每次启动都会同步到数据库")},
 		"$.auth.user":          {head("初始账户用户名（仅创建账户时生效，默认 admin）")},
 		"$.auth.password":      {head("初始账户密码；留空时首次启动随机生成并打印一次，显式配置时每次启动都会以配置为准同步到数据库（可用于重置密码）")},
@@ -242,9 +276,12 @@ func defaultConfigComments() yaml.CommentMap {
 		"$.log":                {head("日志配置")},
 		"$.log.path":           {head("日志目录，留空时仅输出到控制台")},
 		"$.jwt":                {head("JWT 配置")},
-		"$.jwt.secret":         {head("JWT 签名密钥，请务必改为随机值")},
-		"$.jwt.expires_time":   {head("JWT 过期时间，例如 24h、30m、7d")},
-		"$.jwt.buffer_time":    {head("JWT 缓冲时间，例如 1h")},
-		"$.jwt.issuer":         {head("JWT 签发者")},
+		"$.jwt.secret": {head(
+			"JWT 签名密钥：留空时自动生成随机密钥并保存到数据库（推荐），重启后沿用；",
+			"手动设置时请使用不少于 32 位的随机字符串（例如 openssl rand -base64 48），弱密钥会被自动生成的密钥替换",
+		)},
+		"$.jwt.expires_time": {head("JWT 过期时间，例如 24h、30m、7d")},
+		"$.jwt.buffer_time":  {head("JWT 缓冲时间，例如 1h")},
+		"$.jwt.issuer":       {head("JWT 签发者")},
 	}
 }

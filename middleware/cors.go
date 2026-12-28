@@ -2,28 +2,45 @@ package middleware
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/irorikon/cloudgram-go/config"
 )
 
-// Cors 跨域
+// Cors 跨域中间件：只对与请求 Host 同源的 Origin 回显 CORS 响应头，
+// 不再把任意 Origin 反射为允许来源（原实现配合 Allow-Credentials 会放行任意站点的跨域读取）。
+// 前端由本服务同源托管，正常使用不需要跨域；确需前后端分离部署时，请配置
+// config.GlobalCorsConfig 白名单并改用 CorsWithConfig。
 func Cors() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		method := c.Request.Method
 		origin := c.Request.Header.Get("Origin")
-		c.Header("Access-Control-Allow-Origin", origin)
-		c.Header("Access-Control-Allow-Headers", "Content-Type,AccessToken,X-CSRF-Token, Authorization, Token")
-		c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Expose-Headers", "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, Token")
+		if origin != "" && isSameOrigin(origin, c.Request.Host) {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Headers", "Content-Type,AccessToken,X-CSRF-Token, Authorization, Token")
+			c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Expose-Headers", "Content-Length, Content-Type, Content-Disposition, Content-Range, Accept-Ranges, Authorization, Token")
+		}
 
-		// 放行所有OPTIONS方法
-		if method == "OPTIONS" {
+		// 放行 OPTIONS 预检请求（未通过同源/白名单校验时不下发允许头，由浏览器拦截跨域读取）
+		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
+			return
 		}
 		c.Next()
 	}
+}
+
+// isSameOrigin 判断 Origin 请求头是否与当前请求的 Host 一致
+func isSameOrigin(origin, host string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, host)
 }
 
 // 按照配置参数放行

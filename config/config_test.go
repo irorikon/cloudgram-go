@@ -25,9 +25,12 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Log.Path != "" {
 		t.Fatalf("unexpected log defaults: %+v", cfg.Log)
 	}
-	if cfg.JWT.Secret != "cloudgram-secret-key" || cfg.JWT.ExpiresTime != "24h" ||
+	if cfg.JWT.Secret != "" || cfg.JWT.ExpiresTime != "24h" ||
 		cfg.JWT.BufferTime != "1h" || cfg.JWT.Issuer != "CloudGram-Go" {
 		t.Fatalf("unexpected jwt defaults: %+v", cfg.JWT)
+	}
+	if len(cfg.Server.TrustedProxies) != 0 {
+		t.Fatalf("unexpected trusted proxies default: %v", cfg.Server.TrustedProxies)
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default config should be valid, got %v", err)
@@ -49,7 +52,7 @@ func TestParseMergesDefaults(t *testing.T) {
 	if cfg.Auth.User != DefaultAuthUser {
 		t.Fatalf("expected default auth user %q, got %q", DefaultAuthUser, cfg.Auth.User)
 	}
-	if cfg.Database.Type != "sqlite" || cfg.JWT.Secret != "cloudgram-secret-key" {
+	if cfg.Database.Type != "sqlite" || cfg.JWT.Secret != "" {
 		t.Fatalf("expected default database/jwt values, got %+v / %+v", cfg.Database, cfg.JWT)
 	}
 }
@@ -62,14 +65,54 @@ func TestParseRejectsUnknownField(t *testing.T) {
 
 func TestParseRejectsInvalidConfig(t *testing.T) {
 	cases := map[string]string{
-		"empty listen":     "server:\n  listen: \"\"\n",
-		"unsupported type": "database:\n  type: oracle\n",
-		"empty jwt secret": "jwt:\n  secret: \"\"\n",
+		"empty listen":          "server:\n  listen: \"\"\n",
+		"unsupported type":      "database:\n  type: oracle\n",
+		"invalid trusted proxy": "server:\n  trusted_proxies:\n    - not-an-ip\n",
+		"empty trusted proxy":   "server:\n  trusted_proxies:\n    - \"\"\n",
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Parse([]byte(content)); err == nil {
 				t.Fatalf("expected validation error for %s, got nil", name)
+			}
+		})
+	}
+}
+
+func TestParseAcceptsWeakJWTSecret(t *testing.T) {
+	// 弱密钥不阻止启动：由启动流程改用自动生成的随机密钥
+	cfg, err := Parse([]byte("jwt:\n  secret: cloudgram-secret-key\nserver:\n  trusted_proxies:\n    - 127.0.0.1\n    - 10.0.0.0/8\n"))
+	if err != nil {
+		t.Fatalf("parse yaml: %v", err)
+	}
+	if !IsWeakJWTSecret(cfg.JWT.Secret) {
+		t.Fatalf("expected weak secret to be detected, got %q", cfg.JWT.Secret)
+	}
+	if len(cfg.Server.TrustedProxies) != 2 {
+		t.Fatalf("expected 2 trusted proxies, got %v", cfg.Server.TrustedProxies)
+	}
+}
+
+func TestIsWeakJWTSecret(t *testing.T) {
+	strong := strings.Repeat("a", MinJWTSecretLength)
+	cases := []struct {
+		name   string
+		secret string
+		weak   bool
+	}{
+		{"空密钥", "", true},
+		{"仅空白", "   ", true},
+		{"历史默认占位密钥", "cloudgram-secret-key", true},
+		{"占位密钥大小写不敏感", "CloudGram-Secret-Key", true},
+		{"示例占位密钥", "your_jwt_secret_key", true},
+		{"长度不足", strings.Repeat("a", MinJWTSecretLength-1), true},
+		{"刚好达到最小长度", strong, false},
+		{"长随机值", "sk-9f2c4e8b1a7d3f6c0b5e2a9d8c7f4e1b", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsWeakJWTSecret(tc.secret); got != tc.weak {
+				t.Fatalf("IsWeakJWTSecret(%q) = %v, want %v", tc.secret, got, tc.weak)
 			}
 		})
 	}

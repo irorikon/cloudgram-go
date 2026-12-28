@@ -33,11 +33,13 @@ func RunServer() {
 func initServer(address string, router *gin.Engine, readTimeout, writeTimeout time.Duration) {
 	// 创建服务
 	srv := &http.Server{
-		Addr:           address,
-		Handler:        router,
-		ReadTimeout:    readTimeout,
-		WriteTimeout:   writeTimeout,
-		MaxHeaderBytes: 1 << 20,
+		Addr:              address,
+		Handler:           router,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		ReadHeaderTimeout: 10 * time.Second,  // 限制慢速请求头攻击（slowloris）
+		IdleTimeout:       120 * time.Second, // 空闲长连接超时
+		MaxHeaderBytes:    1 << 20,
 	}
 	// 在goroutine中启动服务
 	go func() {

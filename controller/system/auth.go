@@ -2,6 +2,7 @@ package system
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,13 @@ func (a *SystemAuthApi) Login(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, account.ErrInvalidCredentials) {
 			response.FailWithMessage("Invalid username or password", c)
+			return
+		}
+		if errors.Is(err, account.ErrTooManyLoginAttempts) {
+			c.JSON(http.StatusTooManyRequests, response.Response{
+				Code:    response.Error,
+				Message: err.Error(),
+			})
 			return
 		}
 		response.FailWithMessage("Login failed", c)

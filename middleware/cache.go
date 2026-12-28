@@ -14,7 +14,7 @@ func StaticCache() gin.HandlerFunc {
 		path := c.Request.URL.Path
 		if strings.HasPrefix(path, "/assets/") {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		} else if path == "/favicon.svg" {
+		} else if path == "/favicon.svg" || path == "/theme-init.js" {
 			c.Header("Cache-Control", "no-cache")
 		}
 		c.Next()

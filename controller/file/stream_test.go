@@ -138,3 +138,36 @@ func TestResolveChunkSpans(t *testing.T) {
 		})
 	}
 }
+
+func TestMustForceDownload(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		want        bool
+	}{
+		{"HTML 文档强制下载", "text/html", true},
+		{"HTML 带参数", "text/html; charset=utf-8", true},
+		{"类型大小写不敏感", "TEXT/HTML", true},
+		{"XHTML 强制下载", "application/xhtml+xml", true},
+		{"SVG 强制下载", "image/svg+xml", true},
+		{"XML 强制下载", "text/xml", true},
+		{"application/xml 强制下载", "application/xml", true},
+		{"+xml 后缀强制下载", "application/rss+xml", true},
+		{"JavaScript 强制下载", "application/javascript", true},
+		{"text/javascript 强制下载", "text/javascript", true},
+		{"视频可以内联播放", "video/mp4", false},
+		{"图片可以内联预览", "image/png", false},
+		{"PDF 可以内联预览", "application/pdf", false},
+		{"纯文本可以内联预览", "text/plain", false},
+		{"二进制文件不强制下载", "application/octet-stream", false},
+		{"空类型不强制下载", "", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mustForceDownload(tc.contentType); got != tc.want {
+				t.Fatalf("mustForceDownload(%q) = %v, want %v", tc.contentType, got, tc.want)
+			}
+		})
+	}
+}

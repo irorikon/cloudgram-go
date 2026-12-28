@@ -42,7 +42,7 @@ func init() {
 	flag.StringVar(&dbType, "type", defaults.Database.Type, "Database type (sqlite, mysql, postgres)")
 	flag.StringVar(&dsn, "dsn", defaults.Database.DSN, "Database connection string")
 	flag.StringVar(&logPath, "log", defaults.Log.Path, "Log file path")
-	flag.StringVar(&jwtSecret, "jwt-secret", defaults.JWT.Secret, "JWT secret key")
+	flag.StringVar(&jwtSecret, "jwt-secret", defaults.JWT.Secret, "JWT secret key (leave empty to auto-generate a random secret stored in the database; set >= 32 random chars to pin it)")
 	flag.StringVar(&jwtExpiresTime, "jwt-expires-time", defaults.JWT.ExpiresTime, "JWT expires time (e.g., 24h, 30m)")
 	flag.BoolVar(&debug, "debug", defaults.Server.Debug, "Enable debug mode")
 	flag.BoolVar(&debug, "d", defaults.Server.Debug, "Enable debug mode")
@@ -62,7 +62,7 @@ Optional parameters:
           --type                     Database type (sqlite, mysql, postgres, default sqlite)
           --dsn                      Database connection string (default file:./cloudgram.db?cache=shared&mode=rwc)
           --log                      Log file path
-          --jwt-secret               JWT secret key (default cloudgram-secret-key)
+          --jwt-secret               JWT secret key (default: auto-generated random secret stored in the database; set >= 32 random chars to pin it)
           --jwt-expires-time         JWT expires time (default 24h)
     -d,   --debug                    Enable debug mode
     -v,   --version                  Show software version
@@ -170,6 +170,10 @@ func main() {
 	if config.DB != nil {
 		// 初始化表数据
 		initialize.RegisterTables()
+		// 保证 JWT 使用强密钥：未配置/弱密钥时改用保存在数据库中的随机密钥
+		if err := initialize.EnsureJWTSecret(); err != nil {
+			logger.FatalLogF("Failed to initialize JWT secret: %v", err)
+		}
 	}
 
 	// 启动服务器

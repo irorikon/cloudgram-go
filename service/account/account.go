@@ -185,8 +185,25 @@ func (as *AccountService) createAccount(username, password string) (*model.Accou
 }
 
 // Authenticate 校验用户名密码。数据库已有账户时以数据库为准；
-// 尚无账户时回退到启动参数中的初始账户，并在校验通过后落库
+// 尚无账户时回退到启动参数中的初始账户，并在校验通过后落库。
+// 同一用户名在窗口期内失败次数过多时返回 ErrTooManyLoginAttempts，抑制口令暴力破解
 func (as *AccountService) Authenticate(username, password string) (*model.Account, error) {
+	if !defaultLoginFailureGuard.Allow(username) {
+		return nil, ErrTooManyLoginAttempts
+	}
+	account, err := as.authenticate(username, password)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			defaultLoginFailureGuard.RecordFailure(username)
+		}
+		return nil, err
+	}
+	defaultLoginFailureGuard.Reset(username)
+	return account, nil
+}
+
+// authenticate 执行实际的用户名密码校验
+func (as *AccountService) authenticate(username, password string) (*model.Account, error) {
 	account, err := as.GetAccount()
 	if err != nil {
 		return nil, err

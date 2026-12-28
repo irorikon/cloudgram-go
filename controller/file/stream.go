@@ -80,6 +80,10 @@ func (f *FileApi) streamFile(c *gin.Context, file *model.File) {
 	}
 
 	contentType := resolveContentType(file.MimeType, file.Name)
+	// 浏览器会内联执行文档/脚本类内容（HTML、SVG、XML 等）：即使在同源下通过新标签页打开也可能执行脚本，
+	// 这类文件一律强制以附件下载，避免存储型 XSS 借同源身份读取登录令牌或调用管理接口
+	forceDownload := mustForceDownload(contentType)
+	download := c.Query("download") != "" || forceDownload
 
 	// 把请求区间拆成每个分片内的连续区间
 	spans := resolveChunkSpans(chunks, start, end)
@@ -109,7 +113,12 @@ func (f *FileApi) streamFile(c *gin.Context, file *model.File) {
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Length", strconv.FormatInt(length, 10))
 	c.Header("Accept-Ranges", "bytes")
-	c.Header("Content-Disposition", contentDisposition(file.Name, c.Query("download") != ""))
+	c.Header("Content-Disposition", contentDisposition(file.Name, download))
+	// 禁止浏览器按内容嗅探改变类型；强制下载的类型额外加 sandbox CSP 兜底
+	c.Header("X-Content-Type-Options", "nosniff")
+	if forceDownload {
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
 	c.Status(status)
 
 	if c.Request.Method == http.MethodHead || length == 0 {
@@ -231,6 +240,33 @@ func resolveContentType(mimeType, fileName string) string {
 		return "application/octet-stream"
 	}
 	return contentType
+}
+
+// inlineUnsafeContentTypes 会被浏览器当作可执行文档内联渲染的类型（可能执行脚本）
+var inlineUnsafeContentTypes = map[string]bool{
+	"text/html":                true,
+	"application/xhtml+xml":    true,
+	"image/svg+xml":            true,
+	"text/xml":                 true,
+	"application/xml":          true,
+	"application/javascript":   true,
+	"text/javascript":          true,
+	"application/x-javascript": true,
+	"application/ecmascript":   true,
+	"text/ecmascript":          true,
+}
+
+// mustForceDownload 判断响应类型是否必须强制作为附件下载：
+// HTML / SVG / XML（含 +xml、+html 后缀）与脚本类型若内联返回，可能在本站源下执行脚本
+func mustForceDownload(contentType string) bool {
+	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if mediaType == "" {
+		return false
+	}
+	if inlineUnsafeContentTypes[mediaType] {
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+xml") || strings.HasSuffix(mediaType, "+html")
 }
 
 // parseRange 解析 Range 请求头（仅处理单个区间），返回起止字节位置（闭区间）

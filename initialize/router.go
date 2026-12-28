@@ -13,6 +13,13 @@ import (
 
 var staticFS fs.FS
 
+// contentSecurityPolicy 前端入口页面的 CSP：
+// 脚本只允许同源脚本（首屏主题逻辑放在 public/theme-init.js），样式允许内联（首屏背景色与组件样式），
+// 图片/媒体允许 blob:（本地预览与下载），禁止 object 插件与外部嵌套
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; " +
+	"frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
 func SetStaticFS(fs fs.FS) {
 	staticFS = fs
 }
@@ -24,6 +31,11 @@ func Routers() *gin.Engine {
 	if gin.Mode() == gin.DebugMode {
 		Router.Use(gin.Logger())
 	}
+	// 可信代理：默认不信任任何代理头，避免客户端伪造 X-Forwarded-For 绕过限流与污染日志
+	if err := Router.SetTrustedProxies(config.C.Server.TrustedProxies); err != nil {
+		logger.SysErrorF("设置可信代理失败，已禁用代理头信任: %v", err)
+		_ = Router.SetTrustedProxies(nil)
+	}
 	authRouter := router.RouterGroup.AuthRouter
 	baseRouter := router.RouterGroup.BaseRouter
 	chunkRouter := router.RouterGroup.ChunkRouter
@@ -34,9 +46,12 @@ func Routers() *gin.Engine {
 	systemRouter := router.RouterGroup.SystemRouter
 	uploadRouter := router.RouterGroup.UploadRouter
 
-	// 跨域中间件，注意顺序：在静态文件之前
-	Router.Use(middleware.Cors()) // 直接放行全部跨域请求
-	// Router.Use(middleware.CorsByRules()) // 按照配置的规则放行跨域请求
+	// 跨域中间件，注意顺序：在静态文件之前；仅对同源请求回显 CORS 头
+	Router.Use(middleware.Cors())
+	// Router.Use(middleware.CorsWithConfig()) // 按照配置的来源白名单放行跨域请求
+
+	// 通用安全响应头（X-Content-Type-Options、X-Frame-Options、Referrer-Policy 等）
+	Router.Use(middleware.SecurityHeaders())
 
 	// 静态资源缓存策略：/assets 下带哈希的文件长期缓存，其余入口文件重新验证
 	Router.Use(middleware.StaticCache())
@@ -44,7 +59,8 @@ func Routers() *gin.Engine {
 	// 1. 静态文件服务（必须在API路由之前）
 	// 然后执行打包命令 npm run build。在打开下面3行注释
 	Router.StaticFile("/favicon.svg", "./dist/favicon.svg")
-	Router.Static("/assets", "./dist/assets") // dist里面的静态资源
+	Router.StaticFile("/theme-init.js", "./dist/theme-init.js") // 首屏主题脚本（入口 CSP 只允许同源脚本）
+	Router.Static("/assets", "./dist/assets")                   // dist里面的静态资源
 
 	// 方便统一添加路由组前缀 多服务器上线使用
 	PublicGroup := Router.Group("api")
@@ -87,6 +103,7 @@ func Routers() *gin.Engine {
 
 		// 否则返回前端入口文件，入口文件不缓存，保证部署后能拿到新的资源引用
 		c.Header("Cache-Control", "no-cache")
+		c.Header("Content-Security-Policy", contentSecurityPolicy)
 		c.File("./dist/index.html")
 	})
 
