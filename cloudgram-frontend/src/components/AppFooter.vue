@@ -50,7 +50,7 @@ const props = withDefaults(
   }
 )
 
-const version = '1.1.0'
+const version = '1.2.1'
 
 const summary = computed(() => `${props.folderCount} 个文件夹 · ${props.fileCount} 个文件`)
 </script>

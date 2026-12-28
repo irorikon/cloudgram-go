@@ -1,8 +1,6 @@
 package channel
 
 import (
-	"fmt"
-
 	"github.com/gin-gonic/gin"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model/request"
@@ -100,7 +98,6 @@ func (ch *ChannelApi) CheckTelegramChannel(c *gin.Context) {
 		response.FailWithMessage("channel_id is required and must be a non-zero integer", c)
 		return
 	}
-	fmt.Println(config.TelegramBotToken)
 	err := telegramService.CheckChannel(c, config.TeleBot, req.ChannelID)
 	if err != nil {
 		response.FailWithMessage("Channel not found or deleted", c)

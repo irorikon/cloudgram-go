@@ -77,8 +77,8 @@
           <video
             ref="videoRef"
             :src="videoSrc"
-            class="bg-black object-contain"
-            :class="videoReady ? 'max-h-[72vh] w-full rounded-lg' : 'h-full w-full'"
+            class="bg-black object-contain transition-opacity duration-200"
+            :class="videoReady ? 'max-h-[72vh] w-full rounded-lg' : 'pointer-events-none h-full w-full opacity-0'"
             controls
             preload="metadata"
             playsinline

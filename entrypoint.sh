@@ -9,6 +9,12 @@ set -e
 # String to store command line arguments (POSIX shell compatible)
 ARGS=""
 
+# Add YAML config file path if specified (optional; when unset, ./config.yaml is used and
+# created with built-in defaults on first start)
+if [ -n "$CONFIG_PATH" ]; then
+    ARGS="$ARGS -f '$CONFIG_PATH'"
+fi
+
 # Add listen address if specified
 if [ -n "$LISTEN" ]; then
     ARGS="$ARGS -L '$LISTEN'"

@@ -25,8 +25,8 @@ func RunServer() {
 	Router := Routers()
 
 	// 启动服务
-	logger.SysLogF("启动WEB服务，监听地址：%s", config.Listen)
-	initServer(config.Listen, Router, 999*time.Second, 999*time.Second)
+	logger.SysLogF("启动WEB服务，监听地址：%s", config.C.Server.Listen)
+	initServer(config.C.Server.Listen, Router, 999*time.Second, 999*time.Second)
 }
 
 // initServer 启动服务并实现优雅关闭

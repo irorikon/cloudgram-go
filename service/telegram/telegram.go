@@ -18,6 +18,17 @@ type TelegramBotService struct{}
 
 var UserTelegramBotApp = new(TelegramBotService)
 
+// errBotNotInitialized 未配置 Telegram Bot（配置文件未填写 telegram.bot_token）时返回的错误
+var errBotNotInitialized = errors.New("bot is not initialized")
+
+// ensureBot 校验 Telegram Bot 是否已初始化，避免未配置 token 时空指针崩溃
+func ensureBot(bot *telego.Bot) error {
+	if bot == nil {
+		return errBotNotInitialized
+	}
+	return nil
+}
+
 // UploadFileToTelegram 上传文件到 Telegram
 // ctx: 上下文
 // chatID: 目标聊天 ID
@@ -33,8 +44,8 @@ func (t *TelegramBotService) UploadFileToTelegram(
 ) (*telego.Message, error) {
 
 	// 参数校验
-	if bot == nil {
-		return nil, errors.New("bot is not initialized")
+	if err := ensureBot(bot); err != nil {
+		return nil, err
 	}
 	if chatID == 0 {
 		return nil, errors.New("chatID is required")
@@ -98,6 +109,9 @@ func (sr *sizeCheckingReader) Read(p []byte) (n int, err error) {
 }
 
 func (t *TelegramBotService) GetTelegramFilePath(ctx context.Context, bot *telego.Bot, fileID string) (path string, err error) {
+	if err := ensureBot(bot); err != nil {
+		return "", err
+	}
 	// 校验参数
 	if strings.TrimSpace(fileID) == "" {
 		err = errors.New("fileName is required")
@@ -173,6 +187,9 @@ func retryTelegram(ctx context.Context, fn func() error) error {
 }
 
 func (t *TelegramBotService) DownloadTelegramFile(ctx context.Context, bot *telego.Bot, fileID string) ([]byte, error) {
+	if err := ensureBot(bot); err != nil {
+		return nil, err
+	}
 	fileUrl, err := t.GetTelegramFileUrl(ctx, bot, fileID)
 	if err != nil {
 		return nil, err
@@ -181,6 +198,9 @@ func (t *TelegramBotService) DownloadTelegramFile(ctx context.Context, bot *tele
 }
 
 func (t *TelegramBotService) DeleteTelegramFile(ctx context.Context, bot *telego.Bot, chatID int64, messageId int) (err error) {
+	if err := ensureBot(bot); err != nil {
+		return err
+	}
 	if messageId == 0 {
 		return errors.New("messageId is empty")
 	}
@@ -199,6 +219,9 @@ func (t *TelegramBotService) DeleteTelegramFile(ctx context.Context, bot *telego
 }
 
 func (t *TelegramBotService) DeleteTelegramFiles(ctx context.Context, bot *telego.Bot, chatID int64, messageIds []int) (err error) {
+	if err := ensureBot(bot); err != nil {
+		return err
+	}
 	if messageIds == nil {
 		return errors.New("messageIds is empty")
 	}
@@ -233,6 +256,9 @@ type limitedReadCloser struct {
 // DownloadTelegramFileStream 以流方式读取 Telegram 文件的指定字节区间
 // offset 为起始偏移，length 为需要读取的字节数，返回的 ReadCloser 最多提供 length 字节
 func (t *TelegramBotService) DownloadTelegramFileStream(ctx context.Context, bot *telego.Bot, fileID string, offset, length int64) (io.ReadCloser, error) {
+	if err := ensureBot(bot); err != nil {
+		return nil, err
+	}
 	if length <= 0 {
 		return io.NopCloser(strings.NewReader("")), nil
 	}
@@ -294,6 +320,9 @@ func (t *TelegramBotService) downloadTelegramFileRange(ctx context.Context, bot 
 }
 
 func (t *TelegramBotService) CheckMe(ctx context.Context, bot *telego.Bot) (err error) {
+	if err := ensureBot(bot); err != nil {
+		return err
+	}
 	_, err = bot.GetMe(ctx)
 	if err != nil {
 		return
@@ -302,6 +331,9 @@ func (t *TelegramBotService) CheckMe(ctx context.Context, bot *telego.Bot) (err 
 }
 
 func (t *TelegramBotService) CheckChannel(ctx context.Context, bot *telego.Bot, channelID int64) (err error) {
+	if err := ensureBot(bot); err != nil {
+		return err
+	}
 	_, err = bot.GetChat(ctx, &telego.GetChatParams{
 		ChatID: tu.ID(channelID),
 	})

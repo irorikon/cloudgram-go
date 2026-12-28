@@ -74,3 +74,6 @@ test
 .vite/
 .temp/
 .cache/
+
+# Local runtime config generated on first start (may contain secrets)
+config.yaml

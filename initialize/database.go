@@ -33,24 +33,26 @@ func CountTable(tableName string) (num int64) {
 // @return error 初始化数据库连接时可能返回的错误信息
 func InitDB() (err error) {
 	// 根据配置的数据库类型选择对应的数据库驱动
-	switch strings.ToLower(config.DBTYPE) {
+	dbType := strings.ToLower(config.C.Database.Type)
+	dsn := config.C.Database.DSN
+	switch dbType {
 	case "sqlite":
-		config.DB, err = gorm.Open(sqlite.Open(config.DSN), &gorm.Config{
+		config.DB, err = gorm.Open(sqlite.Open(dsn), &gorm.Config{
 			PrepareStmt: true, // precompile SQL
 		})
 	case "mysql":
 		// use MySQL
-		config.DB, err = gorm.Open(mysql.Open(config.DSN), &gorm.Config{
+		config.DB, err = gorm.Open(mysql.Open(dsn), &gorm.Config{
 			PrepareStmt: true, // precompile SQL
 		})
 	case "postgres":
 		// use PostgreSQL
-		config.DB, err = gorm.Open(postgres.Open(config.DSN), &gorm.Config{
+		config.DB, err = gorm.Open(postgres.Open(dsn), &gorm.Config{
 			PrepareStmt: true, // precompile SQL
 		})
 	default:
 		// use SQLite as default
-		config.DB, err = gorm.Open(sqlite.Open(config.DSN), &gorm.Config{
+		config.DB, err = gorm.Open(sqlite.Open(dsn), &gorm.Config{
 			PrepareStmt: true, // precompile SQL
 		})
 	}
@@ -84,11 +86,11 @@ func RegisterTables() {
 	logger.SysLog("register table success")
 }
 
-// seedAccount 首次启动时创建初始账户：用户名默认 admin，未通过 -P/AUTH_PASSWORD 指定密码时
+// seedAccount 首次启动时创建初始账户：用户名默认 admin，未在配置文件（auth.password）或 -P/AUTH_PASSWORD 中指定密码时
 // 随机生成并在控制台/日志中打印一次，之后所有登录与修改都以数据库中的账户为准
 func seedAccount() {
 	username, generatedPassword, created, err := service.ServiceGroupApp.AccountServiceGroup.
-		EnsureInitialAccount(config.AuthUser, config.AuthPassword)
+		EnsureInitialAccount(config.C.Auth.User, config.C.Auth.Password)
 	if err != nil {
 		logger.SysErrorF("seed account failed: %v", err)
 		return

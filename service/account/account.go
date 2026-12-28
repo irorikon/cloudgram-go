@@ -18,7 +18,7 @@ const (
 	MaxPasswordLength = 64
 	MaxUsernameLength = 32
 	// DefaultUsername 首次启动时默认创建的账户名
-	DefaultUsername = "admin"
+	DefaultUsername = config.DefaultAuthUser
 	// GeneratedPasswordLength 首次启动随机生成的初始密码长度
 	GeneratedPasswordLength = 16
 )
@@ -156,10 +156,10 @@ func (as *AccountService) Authenticate(username, password string) (*model.Accoun
 		return nil, err
 	}
 	if account == nil {
-		if config.AuthUser == "" || config.AuthPassword == "" {
+		if config.C.Auth.User == "" || config.C.Auth.Password == "" {
 			return nil, ErrInvalidCredentials
 		}
-		if username != config.AuthUser || password != config.AuthPassword {
+		if username != config.C.Auth.User || password != config.C.Auth.Password {
 			return nil, ErrInvalidCredentials
 		}
 		return as.createAccount(username, password)
@@ -182,11 +182,11 @@ func (as *AccountService) UpdateCredentials(username, currentPassword, newUserna
 	}
 	if account == nil {
 		// 尚未落库（仅启动参数模式）：先确认当前登录者与启动参数一致，再把初始账户落库
-		if config.AuthUser == "" || config.AuthPassword == "" ||
-			username != config.AuthUser || currentPassword != config.AuthPassword {
+		if config.C.Auth.User == "" || config.C.Auth.Password == "" ||
+			username != config.C.Auth.User || currentPassword != config.C.Auth.Password {
 			return nil, ErrInvalidCurrentPassword
 		}
-		account, err = as.createAccount(config.AuthUser, config.AuthPassword)
+		account, err = as.createAccount(config.C.Auth.User, config.C.Auth.Password)
 		if err != nil {
 			return nil, err
 		}

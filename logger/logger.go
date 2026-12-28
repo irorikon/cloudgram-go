@@ -19,20 +19,21 @@ import (
 
 func SetupGinLog() {
 	// gin 日志输出等级
-	if config.Debug {
+	if config.C.Server.Debug {
 		gin.SetMode(gin.DebugMode)
 	} else {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	if config.LogPath != "" {
-		LogPath := filepath.Join(config.LogPath, "cloudgram-go.log")
+	if config.C.Log.Path != "" {
+		logPath := config.C.Log.Path
+		logFile := filepath.Join(logPath, "cloudgram-go.log")
 		// 确保日志目录存在
-		if err := os.MkdirAll(config.LogPath, os.ModePerm); err != nil {
+		if err := os.MkdirAll(logPath, os.ModePerm); err != nil {
 			log.Fatalf("创建日志目录失败: %v", err)
 		}
-		fd, err := os.OpenFile(LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		fd, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
-			log.Fatal("failed to open log file" + fmt.Sprintf("%v", LogPath))
+			log.Fatal("failed to open log file" + fmt.Sprintf("%v", logFile))
 		}
 		gin.DisableConsoleColor()
 		gin.DefaultWriter = io.MultiWriter(os.Stdout, fd)

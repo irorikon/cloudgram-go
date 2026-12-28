@@ -64,7 +64,7 @@
 import { ArrowLeft, BookOpen, FolderTree, Github, HardDrive, Shield, Zap } from 'lucide-vue-next'
 import AppLogo from '@/components/AppLogo.vue'
 
-const version = '1.1.0'
+const version = '1.2.1'
 const year = new Date().getFullYear()
 
 const features = [

@@ -42,18 +42,18 @@ func TestSeedAccountDefaultsToAdminAndPrintsGeneratedPassword(t *testing.T) {
 	}
 	config.DB = db
 
-	origUser, origPassword := config.AuthUser, config.AuthPassword
+	origUser, origPassword := config.C.Auth.User, config.C.Auth.Password
 	origWriter := gin.DefaultWriter
 	var out bytes.Buffer
 	gin.DefaultWriter = &out
 	t.Cleanup(func() {
 		config.DB = nil
-		config.AuthUser, config.AuthPassword = origUser, origPassword
+		config.C.Auth.User, config.C.Auth.Password = origUser, origPassword
 		gin.DefaultWriter = origWriter
 	})
 	// 未通过启动参数指定账号密码：使用默认用户名 + 随机密码
-	config.AuthUser = ""
-	config.AuthPassword = ""
+	config.C.Auth.User = ""
+	config.C.Auth.Password = ""
 
 	seedAccount()
 
@@ -103,17 +103,17 @@ func TestSeedAccountRespectsStartupFlags(t *testing.T) {
 	}
 	config.DB = db
 
-	origUser, origPassword := config.AuthUser, config.AuthPassword
+	origUser, origPassword := config.C.Auth.User, config.C.Auth.Password
 	origWriter := gin.DefaultWriter
 	var out bytes.Buffer
 	gin.DefaultWriter = &out
 	t.Cleanup(func() {
 		config.DB = nil
-		config.AuthUser, config.AuthPassword = origUser, origPassword
+		config.C.Auth.User, config.C.Auth.Password = origUser, origPassword
 		gin.DefaultWriter = origWriter
 	})
-	config.AuthUser = "root"
-	config.AuthPassword = "init-pass"
+	config.C.Auth.User = "root"
+	config.C.Auth.Password = "init-pass"
 
 	seedAccount()
 

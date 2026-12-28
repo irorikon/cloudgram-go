@@ -29,7 +29,7 @@ func Cors() gin.HandlerFunc {
 // 按照配置参数放行
 func CorsWithConfig() gin.HandlerFunc {
 	// 放行全部
-	if config.Debug {
+	if config.C.Server.Debug {
 		return Cors()
 	}
 

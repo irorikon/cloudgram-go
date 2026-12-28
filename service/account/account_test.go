@@ -23,12 +23,12 @@ func setupAccountTestDB(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	config.DB = db
-	config.AuthUser = ""
-	config.AuthPassword = ""
+	config.C.Auth.User = ""
+	config.C.Auth.Password = ""
 	t.Cleanup(func() {
 		config.DB = nil
-		config.AuthUser = ""
-		config.AuthPassword = ""
+		config.C.Auth.User = ""
+		config.C.Auth.Password = ""
 	})
 }
 
@@ -96,8 +96,8 @@ func TestAuthenticateWithSeededAccount(t *testing.T) {
 func TestAuthenticateFallsBackToStartupFlags(t *testing.T) {
 	setupAccountTestDB(t)
 	svc := AccountApp
-	config.AuthUser = "envuser"
-	config.AuthPassword = "envpass"
+	config.C.Auth.User = "envuser"
+	config.C.Auth.Password = "envpass"
 
 	if _, err := svc.Authenticate("envuser", "wrong"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("expected invalid credentials, got %v", err)
@@ -111,8 +111,8 @@ func TestAuthenticateFallsBackToStartupFlags(t *testing.T) {
 	}
 
 	// 首次校验通过后账户已落库，即使启动参数被清空也能继续登录
-	config.AuthUser = ""
-	config.AuthPassword = ""
+	config.C.Auth.User = ""
+	config.C.Auth.Password = ""
 	if _, err := svc.Authenticate("envuser", "envpass"); err != nil {
 		t.Fatalf("authenticate after persist: %v", err)
 	}
@@ -204,8 +204,8 @@ func TestUpdateCredentialsValidation(t *testing.T) {
 func TestUpdateCredentialsFromStartupFlagsMode(t *testing.T) {
 	setupAccountTestDB(t)
 	svc := AccountApp
-	config.AuthUser = "envuser"
-	config.AuthPassword = "envpass"
+	config.C.Auth.User = "envuser"
+	config.C.Auth.Password = "envpass"
 
 	if _, err := svc.UpdateCredentials("envuser", "wrong", "", "newpass1"); !errors.Is(err, ErrInvalidCurrentPassword) {
 		t.Fatalf("expected invalid current password, got %v", err)

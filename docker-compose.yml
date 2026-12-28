@@ -8,6 +8,8 @@ services:
       - "5244:5244"
     environment:
       - LISTEN=:5244
+      # 可选：通过 YAML 配置文件设置配置（文件需已存在；不设置时首次启动会在容器内生成默认 config.yaml）
+      # - CONFIG_PATH=/app/config/config.yaml
       # 初始账号：仅在首次启动（账户表为空）时生效，之后以数据库中的账户为准
       # 用户名留空默认为 admin；密码留空会随机生成并在首次启动日志中打印一次，登录后可在页面修改
       - AUTH_USER=
@@ -21,3 +23,5 @@ services:
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs
+      # 可选：挂载配置目录，配合 CONFIG_PATH 持久化 YAML 配置
+      # - ./config:/app/config

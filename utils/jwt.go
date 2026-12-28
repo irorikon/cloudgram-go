@@ -26,15 +26,15 @@ var (
 // NewJWT 创建JWT实例
 func NewJWT() *JWT {
 	return &JWT{
-		SecretKey: []byte(config.JwtSecretKey),
+		SecretKey: []byte(config.C.JWT.Secret),
 	}
 }
 
 // CreateClaims 创建自定义声明
 func (j *JWT) CreateClaims(baseClaims systemReq.BaseClaims) systemReq.CustomClaims {
 	// 确保配置被正确加载
-	bf, _ := time.ParseDuration(config.GlobalJWTConfig.BufferTime)
-	ep, _ := time.ParseDuration(config.GlobalJWTConfig.ExpiresTime)
+	bf, _ := ParseDuration(config.C.JWT.BufferTime)
+	ep, _ := ParseDuration(config.C.JWT.ExpiresTime)
 
 	claims := systemReq.CustomClaims{
 		BaseClaims: baseClaims,
@@ -43,7 +43,7 @@ func (j *JWT) CreateClaims(baseClaims systemReq.BaseClaims) systemReq.CustomClai
 			Audience:  jwt.ClaimStrings{},
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ep)),
-			Issuer:    config.GlobalJWTConfig.Issuer,
+			Issuer:    config.C.JWT.Issuer,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
