@@ -37,13 +37,27 @@
 
         <div
           v-if="switcherOpen"
-          class="absolute right-0 z-40 mt-1.5 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] shadow-xl shadow-black/50"
+          class="absolute right-0 z-40 mt-1.5 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] shadow-xl shadow-black/50"
         >
           <div
-            class="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2 text-[10px] text-[var(--text-muted)]"
+            class="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2 text-[10px] text-[var(--text-muted)]"
           >
-            <span>切换频道</span>
-            <span>各频道目录相互独立</span>
+            <span class="text-[11px] font-semibold text-[var(--text-secondary)]">切换频道</span>
+            <span
+              v-if="!channelsLoading"
+              class="rounded-full bg-[var(--surface-high)] px-1.5 py-0.5 tabular-nums"
+            >
+              {{ channels.length }}
+            </span>
+            <button
+              type="button"
+              class="btn-icon ml-auto !h-6 !w-6"
+              title="刷新频道列表"
+              :disabled="channelsLoading"
+              @click="loadChannels"
+            >
+              <RefreshCw :size="12" :class="channelsLoading ? 'animate-spin' : ''" />
+            </button>
           </div>
 
           <div
@@ -65,7 +79,11 @@
             <p class="text-xs text-[var(--text-secondary)]">还没有配置任何 Telegram 频道</p>
             <p class="text-[10px] text-[var(--text-muted)]">添加频道后即可上传文件</p>
           </div>
-          <ul v-else class="max-h-64 divide-y divide-[var(--border-muted)] overflow-y-auto" role="listbox">
+          <ul
+            v-else
+            class="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5"
+            role="listbox"
+          >
             <li
               v-for="item in channels"
               :key="item.channel_id"
@@ -74,26 +92,71 @@
             >
               <button
                 type="button"
-                class="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--surface-high)]"
-                :class="item.channel_id === activeChannelId ? 'bg-[var(--primary)]/10' : ''"
+                class="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors"
+                :class="
+                  item.channel_id === activeChannelId
+                    ? 'bg-[var(--primary)]/10'
+                    : 'hover:bg-[var(--surface-high)]'
+                "
+                :title="`${item.name}（#${item.channel_id}）`"
                 @click="onSwitch(item)"
               >
                 <span
-                  class="h-1.5 w-1.5 shrink-0 rounded-full"
+                  class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] leading-none font-semibold uppercase"
                   :class="
-                    item.channel_id === activeChannelId ? 'bg-[var(--success)]' : 'bg-[var(--border-subtle)]'
+                    item.channel_id === activeChannelId
+                      ? 'bg-[var(--primary)]/15 text-[var(--primary)]'
+                      : 'bg-[var(--surface-high)] text-[var(--text-secondary)]'
                   "
-                />
-                <span class="min-w-0 flex-1 truncate" :title="item.name">{{ item.name }}</span>
-                <span class="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">#{{ item.channel_id }}</span>
+                >
+                  {{ initialOf(item.name) }}
+                </span>
+
+                <span class="min-w-0 flex-1">
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <span class="truncate text-xs font-medium text-[var(--text-primary)]">
+                      {{ item.name }}
+                    </span>
+                    <span
+                      v-if="item.channel_id === activeChannelId"
+                      class="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--primary)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--primary)]"
+                    >
+                      <span class="h-1 w-1 rounded-full bg-[var(--primary)]" />
+                      使用中
+                    </span>
+                    <span
+                      v-if="item.limited"
+                      class="shrink-0 rounded bg-[var(--warning)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--warning)]"
+                      title="该频道消息数接近上限（98 万+），建议新建频道存放新文件"
+                    >
+                      接近上限
+                    </span>
+                  </span>
+                  <span
+                    class="mt-1 flex flex-wrap items-center gap-x-1.5 font-mono text-[10px] text-[var(--text-muted)]"
+                  >
+                    <span class="whitespace-nowrap">#{{ item.channel_id }}</span>
+                    <span v-if="item.message_id" class="whitespace-nowrap">
+                      · 消息位置 {{ item.message_id }}
+                    </span>
+                  </span>
+                </span>
+
                 <Check
                   v-if="item.channel_id === activeChannelId"
-                  :size="13"
+                  :size="14"
                   class="shrink-0 text-[var(--primary)]"
                 />
               </button>
             </li>
           </ul>
+
+          <div
+            v-if="!channelsLoading && channels.length > 0"
+            class="border-t border-[var(--border)] px-3 py-1.5 text-[10px] text-[var(--text-muted)]"
+          >
+            每个频道目录相互独立，切换后文件列表会随之变化
+          </div>
 
           <div class="border-t border-[var(--border)] p-1.5">
             <button
@@ -108,7 +171,7 @@
             <button
               v-else
               type="button"
-              class="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-high)] hover:text-[var(--text-primary)]"
+              class="btn-secondary w-full"
               @click="openManage"
             >
               <Settings :size="13" />
@@ -207,6 +270,11 @@ const accountOpen = ref(false)
 const initial = computed(() => (userStore.username || '?').slice(0, 1).toUpperCase())
 
 const activeChannelId = computed(() => channelStore.channel?.channelId ?? 0)
+
+/** 频道名称首字符，用作列表里的圆形头像 */
+function initialOf(name: string) {
+  return (name.trim().slice(0, 1) || '#').toUpperCase()
+}
 
 const switcherRef = ref<HTMLElement | null>(null)
 const switcherOpen = ref(false)
