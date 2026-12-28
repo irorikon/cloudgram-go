@@ -24,6 +24,15 @@ func (u *UploadChunkApi) UploadChunk(c *gin.Context) {
 		response.FailWithMessage("Invalid request body", c)
 		return
 	}
+	channel, err := channelService.GetChannelByID(req.ChannelID)
+	if err != nil {
+		response.FailWithMessage("Get channel failed", c)
+		return
+	}
+	if channel == nil {
+		response.FailWithMessage("channel not found", c)
+		return
+	}
 	file, err := req.File.Open()
 	if err != nil {
 		response.FailWithMessage("File open failed", c)
@@ -89,18 +98,37 @@ func (u *UploadChunkApi) MergeChunks(c *gin.Context) {
 		parentID = nil
 	}
 
-	totalChunks, err := fileChunkService.GetTotalChunksByUploadID(req.UploadID)
+	channel, err := channelService.GetChannelByID(req.ChannelID)
+	if err != nil {
+		response.FailWithMessage("Get channel failed", c)
+		return
+	}
+	if channel == nil {
+		response.FailWithMessage("channel not found", c)
+		return
+	}
+
+	tempChunks, err := fileChunkService.GetTempChunkRecordsByUploadID(req.UploadID)
 	if err != nil {
 		response.FailWithMessage("Failed to get total chunks", c)
 		return
 	}
 
-	if totalChunks != int64(req.UploadCount) {
+	if len(tempChunks) == 0 || len(tempChunks) != req.UploadCount {
 		response.FailWithMessage("Total chunks mismatch", c)
 		return
 	}
 
+	// 分片必须全部上传到同一个目标频道
+	for _, tempChunk := range tempChunks {
+		if tempChunk.ChannelID != req.ChannelID {
+			response.FailWithMessage("Chunks do not belong to the specified channel", c)
+			return
+		}
+	}
+
 	file, err := fileService.AddFileInfo(
+		req.ChannelID,
 		req.FileName,
 		req.MimeType,
 		parentID, // 这里已经是指针类型
@@ -114,11 +142,14 @@ func (u *UploadChunkApi) MergeChunks(c *gin.Context) {
 	}
 
 	if _, err = channelService.UpdateTGChannelMessageId(req.ChannelID, req.MessageID, true); err != nil {
+		// 回滚刚创建的文件记录，避免留下无分片的空文件
+		_ = fileService.DeleteFile(file.ID, false)
 		response.FailWithMessage(err.Error(), c)
 		return
 	}
 
 	if _, err := fileChunkService.TransferTempChunksToFile(req.UploadID, file.ID); err != nil {
+		_ = fileService.DeleteFile(file.ID, false)
 		response.FailWithMessage(err.Error(), c)
 		return
 	}
@@ -141,9 +172,12 @@ func (u *UploadChunkApi) CleanChunks(c *gin.Context) {
 	for _, tempChunk := range tempChunks {
 		msgIDs = append(msgIDs, tempChunk.TelegramMsgID)
 	}
-	if err := telegramService.DeleteTelegramFiles(c, config.TeleBot, req.ChannelID, msgIDs); err != nil {
-		response.FailWithMessage(err.Error(), c)
-		return
+	// 已清理过（或没有临时分片）时保持幂等成功，避免重复取消上传时报错
+	if len(msgIDs) > 0 {
+		if err := telegramService.DeleteTelegramFiles(c, config.TeleBot, req.ChannelID, msgIDs); err != nil {
+			response.FailWithMessage(err.Error(), c)
+			return
+		}
 	}
 	if _, err := fileChunkService.DeleteTempChunkRecordsByUploadID(req.UploadID); err != nil {
 		response.FailWithMessage(err.Error(), c)

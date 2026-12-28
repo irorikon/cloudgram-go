@@ -1,24 +1,30 @@
-import { defineStore } from 'pinia';
+import { defineStore } from 'pinia'
 
-interface ChannelInfo {
-  channelId: number;
-  channelName: string;
-  messageId: number;
-  limited: boolean;
+export interface ChannelInfo {
+  channelId: number
+  channelName: string
+  messageId: number
+  limited: boolean
 }
 
 export const useChannelStore = defineStore('channel', {
-    state: (): { channel: ChannelInfo | {} } => ({
-        channel: {}
-    }),
-    getters: {
-        getChannel: (state): ChannelInfo | {} => state.channel,
-        hasChannel: (state): boolean => Object.keys(state.channel).length > 0
+  state: () => ({
+    channel: null as ChannelInfo | null,
+  }),
+
+  getters: {
+    hasChannel: (state) => Boolean(state.channel && state.channel.channelId),
+    channelId: (state) => state.channel?.channelId ?? 0,
+  },
+
+  actions: {
+    setChannel(channelId: number, channelName: string, messageId: number, limited: boolean) {
+      this.channel = { channelId, channelName, messageId, limited }
     },
-    actions: {
-        setChannel(channelId: string, channelName: string, messageId: number, limited: boolean) {
-            this.channel = { channelId, channelName, messageId, limited };
-        },
+    clearChannel() {
+      this.channel = null
     },
-    persist: true,
-});
+  },
+
+  persist: true,
+})

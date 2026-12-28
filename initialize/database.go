@@ -5,9 +5,11 @@ import (
 	"strings"
 
 	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model"
+	"github.com/irorikon/cloudgram-go/service"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -67,6 +69,7 @@ func CloseDB() error {
 func RegisterTables() {
 	db := config.DB
 	err := db.AutoMigrate(
+		model.Account{},
 		model.Channel{},
 		model.File{},
 		model.FileChunk{},
@@ -76,5 +79,132 @@ func RegisterTables() {
 		logger.SysErrorF("register table failed: %v", err)
 		os.Exit(0)
 	}
+	seedAccount()
+	backfillFileChannels()
 	logger.SysLog("register table success")
+}
+
+// seedAccount 首次启动时创建初始账户：用户名默认 admin，未通过 -P/AUTH_PASSWORD 指定密码时
+// 随机生成并在控制台/日志中打印一次，之后所有登录与修改都以数据库中的账户为准
+func seedAccount() {
+	username, generatedPassword, created, err := service.ServiceGroupApp.AccountServiceGroup.
+		EnsureInitialAccount(config.AuthUser, config.AuthPassword)
+	if err != nil {
+		logger.SysErrorF("seed account failed: %v", err)
+		return
+	}
+	if !created {
+		return
+	}
+	if generatedPassword == "" {
+		logger.SysLogF("initial account %q created from startup flags", username)
+		return
+	}
+	// 首次运行随机生成的密码只打印这一次，登录后请在「账户管理」中修改
+	logger.SysLog("========================================================")
+	logger.SysLog("首次启动已自动创建初始账户，请登录后尽快修改密码")
+	logger.SysLogF("用户名: %s", username)
+	logger.SysLogF("密  码: %s", generatedPassword)
+	logger.SysLog("========================================================")
+}
+
+// backfillFileChannels 为历史文件记录补齐所属频道：
+//  1. 有分片的文件采用其分片记录的 channel_id；
+//  2. 其余目录/文件沿父目录向下、子节点向上逐轮继承，直到不再变化；
+//  3. 最后按频道分组批量写回 files.channel_id。
+func backfillFileChannels() {
+	var legacy []model.File
+	if err := config.DB.Select("id", "parent_id", "channel_id").
+		Where("channel_id = 0").
+		Find(&legacy).Error; err != nil {
+		logger.SysErrorF("query legacy files failed: %v", err)
+		return
+	}
+	if len(legacy) == 0 {
+		return
+	}
+
+	var all []model.File
+	if err := config.DB.Select("id", "parent_id", "channel_id").Find(&all).Error; err != nil {
+		logger.SysErrorF("query all files failed: %v", err)
+		return
+	}
+
+	channelOf := make(map[uuid.UUID]int64, len(all))
+	children := make(map[uuid.UUID][]uuid.UUID, len(all))
+	for _, file := range all {
+		if file.ChannelID != 0 {
+			channelOf[file.ID] = file.ChannelID
+		}
+		if file.ParentID != nil {
+			children[*file.ParentID] = append(children[*file.ParentID], file.ID)
+		}
+	}
+
+	legacyIDs := make(map[uuid.UUID]bool, len(legacy))
+	for _, file := range legacy {
+		legacyIDs[file.ID] = true
+	}
+
+	type chunkOwner struct {
+		FileID    uuid.UUID
+		ChannelID int64
+	}
+	var owners []chunkOwner
+	if err := config.DB.Model(&model.FileChunk{}).
+		Select("file_id, MIN(channel_id) AS channel_id").
+		Where("channel_id <> 0").
+		Group("file_id").
+		Scan(&owners).Error; err != nil {
+		logger.SysErrorF("query chunk channel owners failed: %v", err)
+	} else {
+		for _, owner := range owners {
+			if legacyIDs[owner.FileID] && owner.ChannelID != 0 {
+				channelOf[owner.FileID] = owner.ChannelID
+			}
+		}
+	}
+
+	for pass := 0; pass < 64; pass++ {
+		changed := false
+		for _, file := range legacy {
+			if channelOf[file.ID] != 0 {
+				continue
+			}
+			if file.ParentID != nil {
+				if ch := channelOf[*file.ParentID]; ch != 0 {
+					channelOf[file.ID] = ch
+					changed = true
+					continue
+				}
+			}
+			for _, childID := range children[file.ID] {
+				if ch := channelOf[childID]; ch != 0 {
+					channelOf[file.ID] = ch
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	grouped := make(map[int64][]uuid.UUID)
+	for _, file := range legacy {
+		if ch := channelOf[file.ID]; ch != 0 {
+			grouped[ch] = append(grouped[ch], file.ID)
+		}
+	}
+
+	for channelID, ids := range grouped {
+		if err := config.DB.Model(&model.File{}).
+			Where("id IN ?", ids).
+			Update("channel_id", channelID).Error; err != nil {
+			logger.SysErrorF("backfill channel_id failed (channel=%d): %v", channelID, err)
+			continue
+		}
+		logger.SysLogF("backfill channel_id: %d file(s) -> channel %d", len(ids), channelID)
+	}
 }

@@ -1,85 +1,86 @@
 import { request } from '@/utils/request'
+import type { FileItem, TempChunk } from '@/types'
 
-/**
- * 上传文件分片 - 带重试机制
- */
-export async function uploadChunk(uploadId: string, totalChunks: number, chunkIndex: number, chunkSize: number, file: File, channelId: number) {
-  const formData = new FormData()
-  formData.append('upload_id', uploadId)
-  formData.append('total_chunks', totalChunks.toString())
-  formData.append('chunk_index', chunkIndex.toString())
-  formData.append('chunk_size', chunkSize.toString())
-  formData.append('file_name', file.name)
-  formData.append('file', file, file.name)
-  formData.append('channel_id', channelId.toString())
+const MAX_RETRY = 3
 
-  // 增加超时时间到 120 秒，适应大文件上传和网络不稳定情况
-  // 添加重试机制，最多重试3次
-  let lastError: any = null;
-
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      return await request.upload('upload/chunk', formData, {
-        isFormData: true,
-        timeout: 1200000 // 1200秒超时
-      })
-    } catch (error) {
-      lastError = error;
-      console.warn(`Upload chunk attempt ${attempt} failed:`, error);
-
-      // 如果不是最后一次尝试，检查是否是可重试的错误
-      if (attempt < 3) {
-        let errorMessage = '';
-        if (error instanceof Error) {
-          errorMessage = error.message;
-        } else if (typeof error === 'object' && error !== null) {
-          errorMessage = JSON.stringify(error);
-        } else {
-          errorMessage = String(error);
-        }
-
-        // 检查是否是网络连接相关错误
-        if (errorMessage.includes('Network connection lost') ||
-          errorMessage.includes('请求超时') ||
-          errorMessage.includes('network error') ||
-          errorMessage.includes('timeout') ||
-          errorMessage.includes('Timeout') ||
-          errorMessage.includes('503') ||
-          errorMessage.includes('504')) {
-          // 指数退避：1秒、2秒、4秒
-          await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
-          continue;
-        }
-      }
-
-      // 其他错误或最后一次尝试失败，直接抛出
-      throw error;
-    }
-  }
-
-  // 如果所有重试都失败了，抛出最后一次的错误
-  throw lastError;
+function isRetryable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('timeout') ||
+    lower.includes('超时') ||
+    lower.includes('network') ||
+    lower.includes('网络') ||
+    lower.includes('503') ||
+    lower.includes('504')
+  )
 }
 
 /**
- * 合并文件
+ * 上传单个分片，失败时按指数退避重试（最多 3 次）
  */
-export function mergeFile(uploadId: string, filename: string, parentId: string | null, size: number, mimeType: string, uploadedChunks: number, channelId: number, messageId: number) {
-  return request.post('upload/merge', {
+export async function uploadChunk(
+  uploadId: string,
+  totalChunks: number,
+  chunkIndex: number,
+  chunkSize: number,
+  file: File,
+  channelId: number
+): Promise<TempChunk> {
+  const formData = new FormData()
+  formData.append('upload_id', uploadId)
+  formData.append('total_chunks', String(totalChunks))
+  formData.append('chunk_index', String(chunkIndex))
+  formData.append('chunk_size', String(chunkSize))
+  formData.append('file_name', file.name)
+  formData.append('file', file, file.name)
+  formData.append('channel_id', String(channelId))
+
+  let lastError: unknown = null
+  for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
+    try {
+      return await request.upload<TempChunk>('upload/chunk', formData, {
+        timeout: 20 * 60 * 1000,
+      })
+    } catch (error) {
+      lastError = error
+      if (attempt < MAX_RETRY && isRetryable(error)) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2 ** (attempt - 1) * 1000))
+        continue
+      }
+      throw error
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('分片上传失败')
+}
+
+/** 合并分片，生成文件记录 */
+export function mergeFile(
+  uploadId: string,
+  fileName: string,
+  parentId: string | null,
+  size: number,
+  mimeType: string,
+  uploadedChunks: number,
+  channelId: number,
+  messageId: number
+) {
+  return request.post<FileItem>('upload/merge', {
     upload_id: uploadId,
     channel_id: channelId,
     message_id: messageId,
-    file_name: filename,
-    parent_id: parentId,
-    size: size,
+    file_name: fileName,
+    parent_id: parentId ?? '',
+    size,
     mime_type: mimeType,
     upload_count: uploadedChunks,
   })
 }
 
-/**
- * 清理上传会话
- */
+/** 清理失败上传留下的临时分片（同时删除 Telegram 中的消息） */
 export function cleanupUploadSession(uploadId: string, channelId: number) {
-  return request.post('upload/cleanup', { upload_id: uploadId, channel_id: channelId })
+  return request.post<boolean>('upload/cleanup', {
+    upload_id: uploadId,
+    channel_id: channelId,
+  })
 }

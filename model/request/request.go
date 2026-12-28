@@ -16,11 +16,20 @@ type CustomClaims struct {
 
 type BaseClaims struct {
 	Username string
+	// TokenVersion 凭据版本：修改用户名或密码后递增，用于让旧令牌失效
+	TokenVersion int
 }
 
 type LoginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+}
+
+// UpdateAccountRequest 修改单用户账户信息，密码沿用登录接口的 Base64(UTF-8) 传输方式
+type UpdateAccountRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewUsername     string `json:"new_username,omitempty"`
+	NewPassword     string `json:"new_password,omitempty"`
 }
 
 // FileRequest 文件列表请求
@@ -31,6 +40,7 @@ type FileRequest struct {
 	FileName     string   `json:"file_name,omitempty"`
 	NewName      string   `json:"new_name,omitempty"`
 	ParentID     string   `json:"parent_id,omitempty"`
+	ChannelID    int64    `json:"channel_id,omitempty"`
 	IsDir        bool     `json:"is_dir,omitempty"`
 	Recursive    bool     `json:"recursive,omitempty"`
 	DeleteWithTG bool     `json:"delete_with_tg,omitempty"`

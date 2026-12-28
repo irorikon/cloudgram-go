@@ -70,3 +70,13 @@ type LoginResponse struct {
 type User struct {
 	Username string `json:"username"`
 }
+
+// AccountProfile 单用户账户信息
+type AccountProfile struct {
+	Username   string `json:"username"`
+	SingleUser bool   `json:"singleUser"`
+	// ExpiresAt 当前令牌过期时间（毫秒时间戳）
+	ExpiresAt int64 `json:"expiresAt"`
+	// UpdatedAt 账户信息最后修改时间（毫秒时间戳），仅启动参数模式未落库时为 0
+	UpdatedAt int64 `json:"updatedAt"`
+}

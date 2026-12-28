@@ -9,15 +9,16 @@ import (
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/initialize"
 	"github.com/irorikon/cloudgram-go/logger"
+	"github.com/irorikon/cloudgram-go/service/account"
 )
 
 func init() {
 	flag.StringVar(&config.Listen, "listen", ":5244", "Listen address")
 	flag.StringVar(&config.Listen, "L", ":5244", "Listen address")
-	flag.StringVar(&config.AuthUser, "user", "", "Authentication username")
-	flag.StringVar(&config.AuthUser, "U", "", "Authentication username")
-	flag.StringVar(&config.AuthPassword, "password", "", "Authentication password")
-	flag.StringVar(&config.AuthPassword, "P", "", "Authentication password")
+	flag.StringVar(&config.AuthUser, "user", account.DefaultUsername, "Initial account username (only used on first run)")
+	flag.StringVar(&config.AuthUser, "U", account.DefaultUsername, "Initial account username (only used on first run)")
+	flag.StringVar(&config.AuthPassword, "password", "", "Initial account password (default random, printed on first run)")
+	flag.StringVar(&config.AuthPassword, "P", "", "Initial account password (default random, printed on first run)")
 	flag.StringVar(&config.TelegramBotToken, "token", "", "Telegram bot token")
 	flag.StringVar(&config.TelegramBotToken, "T", "", "Telegram bot token")
 	flag.StringVar(&config.DBTYPE, "type", "sqlite", "Database type (sqlite, mysql, postgres)")
@@ -36,8 +37,8 @@ var usageStr = `
 Usage: cloudgram-go [option]
 Optional parameters:
     -L,   --listen                   Listen address (default :8080)
-    -U,   --user                     Authentication username
-    -P,   --password                 Authentication password
+    -U,   --user                     Initial account username (default admin, only used on first run)
+    -P,   --password                 Initial account password (default random, printed on first run)
     -T,   --token                    Telegram bot token
           --type                     Database type (sqlite, mysql, postgres, default sqlite)
           --dsn                      Database connection string (default ./cloudgram.db)

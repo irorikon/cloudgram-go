@@ -1,77 +1,65 @@
-// src/api/auth.ts
 import { request } from '@/utils/request'
 import { useUserStore } from '@/store/user'
-import type { LoginParams, LoginResponse } from '@/types/login'
+import type { AccountProfile, LoginParams, LoginResponse, UpdateAccountParams } from '@/types/login'
 
-/**
- * 用户登录
- * @param params 登录参数
- * @returns Promise<LoginResponse>
- */
-export const login = async (params: LoginParams): Promise<LoginResponse> => {
-  try {
-    // 对密码进行 base64 编码
-    const base64Password = btoa(params.password)
-
-    console.debug('登录请求参数:', {
-      username: params.username,
-      password: '***' // 不打印真实密码
-    })
-
-    // 构建请求体
-    const requestBody = {
-      username: params.username,
-      password: base64Password
-    }
-
-    // 调用登录接口
-    const response = await request.post<LoginResponse>('base/login', requestBody, {
-      skipAuth: true
-    })
-
-    console.debug('登录成功，响应数据:', {
-      hasToken: !!response.token,
-      tokenLength: response.token?.length,
-      username: response.user?.username,
-      expiresAt: response.expiresAt
-    })
-
-    // 登录成功后自动存储用户信息
-    if (response.token && response.user?.username) {
-      const userStore = useUserStore()
-      userStore.setUsername(response.user.username)
-      userStore.setToken(response.token)
-
-      console.debug('用户信息已存储到 store')
-    } else {
-      console.warn('响应中缺少必要字段:', response)
-    }
-
-    return response
-  } catch (error: any) {
-    console.error('登录失败:', error)
-
-    // 登录失败时清除可能的用户信息
-    const userStore = useUserStore()
-    userStore.clearUser()
-
-    // 重新抛出错误
-    throw error
-  }
+/** 将字符串按 UTF-8 编码后再做 base64，兼容中文密码 */
+function encodePassword(password: string): string {
+  const bytes = new TextEncoder().encode(password)
+  let binary = ''
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte)
+  })
+  return btoa(binary)
 }
 
-/**
- * 刷新 token
- */
-export const refreshToken = async () => {
-  const response = await request.get('auth/refresh')
-  if (response.token && response.user?.username) {
-    const userStore = useUserStore()
-    userStore.setUsername(response.user.username)
-    userStore.setToken(response.token)
+function applySession(response: LoginResponse) {
+  const userStore = useUserStore()
+  userStore.setSession(response.user?.username ?? '', response.token, response.expiresAt ?? 0)
+}
 
-    console.debug('用户信息已存储到 store')
-  } else {
-    console.warn('响应中缺少必要字段:', response)
+/** 用户登录，成功后自动写入 store */
+export async function login(params: LoginParams): Promise<LoginResponse> {
+  const response = await request.post<LoginResponse>(
+    'base/login',
+    {
+      username: params.username,
+      password: encodePassword(params.password),
+    },
+    { skipAuth: true }
+  )
+  applySession(response)
+  return response
+}
+
+/** 刷新 Token，成功后自动更新 store */
+export async function refreshToken(): Promise<LoginResponse> {
+  const response = await request.get<LoginResponse>('auth/refresh')
+  applySession(response)
+  return response
+}
+
+/** 获取当前账户信息（单用户系统只有一个账号） */
+export async function getProfile(): Promise<AccountProfile> {
+  return request.get<AccountProfile>('auth/profile')
+}
+
+/** 修改用户名和/或密码，成功后后端会签发新令牌并自动更新 store */
+export async function updateAccount(params: UpdateAccountParams): Promise<LoginResponse> {
+  const payload: Record<string, string> = {
+    current_password: encodePassword(params.currentPassword),
   }
+  if (params.newUsername) {
+    payload.new_username = params.newUsername
+  }
+  if (params.newPassword) {
+    payload.new_password = encodePassword(params.newPassword)
+  }
+  const response = await request.put<LoginResponse>('auth/account', payload)
+  applySession(response)
+  return response
+}
+
+/** 退出登录：通知后端把当前令牌加入黑名单，不负责清理本地状态 */
+export async function logout(): Promise<void> {
+  await request.post('auth/logout')
 }

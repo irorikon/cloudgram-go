@@ -39,14 +39,19 @@ func (f *FileApi) ListFiles(c *gin.Context) {
 		return
 	}
 
+	if req.ChannelID == 0 {
+		response.FailWithMessage("channel_id is required", c)
+		return
+	}
+
 	parentID, ok := f.parseParentID(c, req.ParentID)
 	if !ok {
 		return
 	}
 
-	files, err := fileService.GetFileList(parentID)
+	files, err := fileService.GetFileList(req.ChannelID, parentID)
 	if err != nil {
-		response.FailWithMessage("failed to get file list", c)
+		response.FailWithMessage(err.Error(), c)
 		return
 	}
 	response.OKWithData(files, c)
@@ -59,14 +64,19 @@ func (f *FileApi) ListDirs(c *gin.Context) {
 		return
 	}
 
+	if req.ChannelID == 0 {
+		response.FailWithMessage("channel_id is required", c)
+		return
+	}
+
 	parentID, ok := f.parseParentID(c, req.ParentID)
 	if !ok {
 		return
 	}
 
-	folders, err := fileService.GetFoldersByParentId(parentID)
+	folders, err := fileService.GetFoldersByParentId(req.ChannelID, parentID)
 	if err != nil {
-		response.FailWithMessage("failed to get folder list", c)
+		response.FailWithMessage(err.Error(), c)
 		return
 	}
 	response.OKWithData(folders, c)
@@ -83,13 +93,17 @@ func (f *FileApi) FileExists(c *gin.Context) {
 		response.FailWithMessage("fileName is required", c)
 		return
 	}
+	if req.ChannelID == 0 {
+		response.FailWithMessage("channel_id is required", c)
+		return
+	}
 
 	parentID, ok := f.parseParentID(c, req.ParentID)
 	if !ok {
 		return
 	}
 
-	existingFile, err := fileService.GetFileInfoByName(req.FileName, parentID)
+	existingFile, err := fileService.GetFileInfoByName(req.ChannelID, req.FileName, parentID)
 	if err != nil {
 		response.FailWithMessage("database error", c)
 		return
@@ -111,13 +125,17 @@ func (f *FileApi) CreateDir(c *gin.Context) {
 		response.FailWithMessage("fileName is required", c)
 		return
 	}
+	if req.ChannelID == 0 {
+		response.FailWithMessage("channel_id is required", c)
+		return
+	}
 
 	parentID, ok := f.parseParentID(c, req.ParentID)
 	if !ok {
 		return
 	}
 
-	fileRecord, err := fileService.AddFileInfo(req.FileName, "", parentID, true, 0)
+	fileRecord, err := fileService.AddFileInfo(req.ChannelID, req.FileName, "", parentID, true, 0)
 	if err != nil {
 		response.FailWithMessage(err.Error(), c)
 		return
@@ -146,26 +164,25 @@ func (f *FileApi) UpdateFile(c *gin.Context) {
 	if req.Active == "rename" {
 		res, ok := f.parseUUID(c, req.ID, "id")
 		if !ok {
-			response.FailWithMessage("invalid file id", c)
+			return
 		}
 		fileID = res
 	}
 
 	var fileIDs []uuid.UUID
 	if req.Active == "move" {
-		if req.IDs != nil {
-			// 批量操作需要解析文件IDs
-			parsedIDs := make([]uuid.UUID, len(req.IDs))
-			for i, idStr := range req.IDs {
-				parsedID, ok := f.parseUUID(c, idStr, "ids")
-				if !ok {
-					response.FailWithMessage("invalid file ids", c)
-				}
-				parsedIDs[i] = parsedID
-			}
-			fileIDs = parsedIDs
-		} else {
+		if len(req.IDs) == 0 {
 			response.FailWithMessage("invalid file ids", c)
+			return
+		}
+		// 批量操作需要解析文件IDs
+		fileIDs = make([]uuid.UUID, len(req.IDs))
+		for i, idStr := range req.IDs {
+			parsedID, ok := f.parseUUID(c, idStr, "ids")
+			if !ok {
+				return
+			}
+			fileIDs[i] = parsedID
 		}
 	}
 
@@ -222,29 +239,23 @@ func (f *FileApi) DeleteFile(c *gin.Context) {
 			response.FailWithMessage(err.Error(), c)
 			return
 		}
-		for _, fileID := range fileIDs {
-			fileChunks, err := fileChunkService.GetFileChunksByFileIDs([]uuid.UUID{fileID})
+		if len(fileIDs) > 0 {
+			fileChunks, err := fileChunkService.GetFileChunksByFileIDs(fileIDs)
 			if err != nil {
 				response.FailWithMessage(err.Error(), c)
 				return
 			}
-			if len(fileChunks) > 0 {
-				// 按频道分组消息ID
-				channelToMsgIDs := make(map[int64][]int)
-
-				for _, fileChunk := range fileChunks {
-					channelID := fileChunk.ChannelID
-					channelToMsgIDs[channelID] = append(channelToMsgIDs[channelID], fileChunk.TelegramMsgID)
-				}
-
-				// 对每个频道，分批删除消息
-				for channelID, msgIDs := range channelToMsgIDs {
-					// 分批删除，每批最多100个
-					for i := 0; i < len(msgIDs); i += 100 {
-						end := min(i+100, len(msgIDs))
-						logger.SysLogF("Deleting Telegram files for channel %d and msg IDs: %v", channelID, msgIDs[i:end])
-						telegramService.DeleteTelegramFiles(c, config.TeleBot, channelID, msgIDs[i:end])
-					}
+			// 按频道分组消息ID
+			channelToMsgIDs := make(map[int64][]int)
+			for _, fileChunk := range fileChunks {
+				channelToMsgIDs[fileChunk.ChannelID] = append(channelToMsgIDs[fileChunk.ChannelID], fileChunk.TelegramMsgID)
+			}
+			// 对每个频道，分批删除消息（每批最多100个）
+			for channelID, msgIDs := range channelToMsgIDs {
+				for i := 0; i < len(msgIDs); i += 100 {
+					end := min(i+100, len(msgIDs))
+					logger.SysLogF("Deleting Telegram files for channel %d and msg IDs: %v", channelID, msgIDs[i:end])
+					telegramService.DeleteTelegramFiles(c, config.TeleBot, channelID, msgIDs[i:end])
 				}
 			}
 		}

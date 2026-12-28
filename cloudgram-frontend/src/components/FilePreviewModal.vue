@@ -1,0 +1,396 @@
+<template>
+  <BaseModal
+    v-model="open"
+    :title="file?.name || '文件预览'"
+    :subtitle="subtitle"
+    size="full"
+  >
+    <div class="flex min-h-[220px] flex-col">
+      <div
+        v-if="loading"
+        class="flex flex-1 items-center justify-center gap-2 py-16 text-xs text-[var(--text-muted)]"
+      >
+        <LoaderCircle :size="16" class="animate-spin" />
+        正在加载内容…
+      </div>
+
+      <div
+        v-else-if="error"
+        class="flex flex-1 flex-col items-center justify-center gap-3 py-14 text-center"
+      >
+        <TriangleAlert :size="26" class="text-[var(--danger)]" />
+        <p class="max-w-sm text-xs break-words text-[var(--danger)]">{{ error }}</p>
+        <div class="flex items-center gap-2">
+          <button type="button" class="btn-secondary" @click="load">
+            <RefreshCw :size="13" />
+            重试
+          </button>
+          <button v-if="file" type="button" class="btn-primary" @click="downloadFile(file)">
+            <Download :size="13" />
+            下载文件
+          </button>
+        </div>
+      </div>
+
+      <img
+        v-else-if="kind === 'image' && streamSrc"
+        :src="streamSrc"
+        :alt="file?.name"
+        class="mx-auto max-h-[72vh] w-auto max-w-full rounded-lg object-contain"
+      />
+
+      <div
+        v-else-if="kind === 'video' && streamSrc"
+        class="flex w-full flex-col items-center justify-center"
+      >
+        <div
+          v-if="videoFailed"
+          class="flex flex-col items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-low)] px-6 py-12 text-center"
+        >
+          <TriangleAlert :size="26" class="text-[var(--warning)]" />
+          <p class="max-w-sm text-xs break-words text-[var(--text-secondary)]">
+            视频无法播放：可能是格式或编码不受浏览器支持、登录已过期，或文件分片缺失。可以重试，或下载后使用本地播放器观看。
+          </p>
+          <p v-if="videoErrorDetail" class="text-[11px] text-[var(--text-muted)]">
+            {{ videoErrorDetail }}
+          </p>
+          <p v-if="videoErrorHint" class="max-w-sm text-[11px] break-words text-[var(--warning)]">
+            {{ videoErrorHint }}
+          </p>
+          <div class="flex items-center gap-2">
+            <button type="button" class="btn-secondary" @click="retryVideo">
+              <RefreshCw :size="13" />
+              重试
+            </button>
+            <button v-if="file" type="button" class="btn-primary" @click="downloadFile(file)">
+              <Download :size="13" />
+              下载视频
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-else
+          class="relative w-full overflow-hidden rounded-lg bg-black"
+          :class="videoReady ? '' : 'aspect-video max-h-[72vh]'"
+        >
+          <video
+            ref="videoRef"
+            :src="videoSrc"
+            class="bg-black object-contain"
+            :class="videoReady ? 'max-h-[72vh] w-full rounded-lg' : 'h-full w-full'"
+            controls
+            preload="metadata"
+            playsinline
+            @loadedmetadata="onVideoReady"
+            @error="onVideoError"
+          />
+          <div
+            v-if="!videoReady"
+            class="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 bg-black/55 text-xs text-white"
+          >
+            <LoaderCircle :size="16" class="animate-spin" />
+            正在加载视频…
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-else-if="kind === 'audio' && streamSrc"
+        class="flex flex-col items-center gap-4 rounded-lg border border-[var(--border)] bg-[var(--surface-low)] px-4 py-10"
+      >
+        <AudioLines :size="34" class="text-[var(--primary)]" />
+        <p class="max-w-full truncate text-xs text-[var(--text-secondary)]">{{ file?.name }}</p>
+        <audio :src="streamSrc" class="w-full max-w-md" controls preload="metadata" />
+      </div>
+
+      <iframe
+        v-else-if="kind === 'pdf' && streamSrc"
+        :src="streamSrc"
+        :title="file?.name"
+        class="h-[72vh] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-low)]"
+      />
+
+      <div
+        v-else-if="kind === 'markdown'"
+        class="markdown-body max-w-none rounded-lg border border-[var(--border)] bg-[var(--surface-low)] px-5 py-4"
+        v-html="markdownHtml"
+      />
+
+      <pre
+        v-else-if="kind === 'text' || kind === 'code'"
+        class="max-h-[72vh] overflow-auto rounded-lg border border-[var(--border)] bg-[var(--surface-low)] p-3 font-mono text-[11px] leading-relaxed whitespace-pre text-[var(--text-primary)]"
+      ><code>{{ textContent }}</code></pre>
+
+      <p v-if="truncated" class="mt-2 text-[11px] text-[var(--warning)]">
+        内容较长，仅预览了前 {{ formatSize(MAX_TEXT_BYTES) }}，完整内容请下载查看。
+      </p>
+    </div>
+
+    <template #footer>
+      <div class="mr-auto min-w-0 truncate text-[11px] text-[var(--text-muted)]">
+        {{ footerInfo }}
+      </div>
+      <a
+        v-if="file && isStreamable"
+        :href="streamSrc"
+        target="_blank"
+        rel="noopener"
+        class="btn-secondary"
+      >
+        <ExternalLink :size="13" />
+        新标签页打开
+      </a>
+      <button v-if="file" type="button" class="btn-primary" @click="downloadFile(file)">
+        <Download :size="13" />
+        下载
+      </button>
+      <button type="button" class="btn-secondary" @click="open = false">关闭</button>
+    </template>
+  </BaseModal>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { marked } from 'marked'
+import {
+  AudioLines,
+  Download,
+  ExternalLink,
+  LoaderCircle,
+  RefreshCw,
+  TriangleAlert,
+} from 'lucide-vue-next'
+import BaseModal from '@/components/BaseModal.vue'
+import { fetchFileText } from '@/api/file'
+import type { FileItem } from '@/types'
+import { downloadFile, streamUrl } from '@/utils/download'
+import { resolveFileKind } from '@/utils/fileType'
+import { formatDate, formatSize } from '@/utils/format'
+import { errorMessage } from '@/utils/toast'
+
+const MAX_TEXT_BYTES = 512 * 1024
+
+const open = defineModel<boolean>({ required: true })
+
+const props = defineProps<{
+  file: FileItem | null
+}>()
+
+const loading = ref(false)
+const error = ref('')
+const textContent = ref('')
+
+let requestToken = 0
+
+const kind = computed(() => {
+  const file = props.file
+  if (!file) {
+    return 'none' as const
+  }
+  return resolveFileKind(file.is_dir, file.name, file.mime_type).preview
+})
+
+const isTextLike = computed(
+  () => kind.value === 'text' || kind.value === 'code' || kind.value === 'markdown'
+)
+
+const isStreamable = computed(
+  () => kind.value === 'image' || kind.value === 'video' || kind.value === 'audio' || kind.value === 'pdf'
+)
+
+const streamSrc = computed(() => (props.file ? streamUrl(props.file.id) : ''))
+
+const videoFailed = ref(false)
+const videoReady = ref(false)
+const videoAttempt = ref(0)
+const videoRef = ref<HTMLVideoElement | null>(null)
+const videoErrorDetail = ref('')
+const videoErrorHint = ref('')
+
+/** HTMLMediaElement.error.code 对应的原因说明，便于排查无法播放的具体原因 */
+const MEDIA_ERROR_REASONS: Record<number, string> = {
+  1: '加载被中止',
+  2: '网络错误，视频流读取中断',
+  3: '视频解码失败，当前浏览器可能不支持该视频编码',
+  4: '视频地址不可用，可能是格式不受支持、登录已过期或文件分片缺失',
+}
+
+/** 重试时加一个参数避免复用失败的同一条请求缓存 */
+const videoSrc = computed(() => {
+  const src = streamSrc.value
+  if (!src || videoAttempt.value === 0) {
+    return src
+  }
+  return `${src}${src.includes('?') ? '&' : '?'}_r=${videoAttempt.value}`
+})
+
+function resetVideoState() {
+  videoFailed.value = false
+  videoReady.value = false
+  videoErrorDetail.value = ''
+  videoErrorHint.value = ''
+}
+
+function onVideoReady() {
+  videoReady.value = true
+}
+
+/** 探测当前浏览器环境对这些常见编码的支持情况（结果同时用于提示与排障日志） */
+function codecSupportSummary(): string {
+  const probe = document.createElement('video')
+  const checks: Array<[string, string]> = [
+    ['AV1', 'video/mp4; codecs="av01.0.05M.08"'],
+    ['H264', 'video/mp4; codecs="avc1.42E01E"'],
+    ['AAC', 'audio/mp4; codecs="mp4a.40.2"'],
+    ['Opus', 'audio/webm; codecs="opus"'],
+  ]
+  return checks.map(([label, type]) => `${label}:${probe.canPlayType(type) || 'no'}`).join(',')
+}
+
+/** 播放失败后探测一次接口响应，把 HTTP 状态补充进提示，便于区分 401/502/格式问题 */
+async function diagnoseVideoFailure(url: string, mediaError: MediaError | null) {
+  try {
+    const diagUrl = new URL(url, window.location.href)
+    diagUrl.searchParams.set('_diag', codecSupportSummary())
+    const resp = await fetch(diagUrl.toString(), { headers: { Range: 'bytes=0-0' } })
+    const contentType = resp.headers.get('content-type') || '未知类型'
+    const statusNote = `接口响应 ${resp.status} ${contentType.split(';')[0]}`
+    videoErrorDetail.value = videoErrorDetail.value ? `${videoErrorDetail.value}；${statusNote}` : statusNote
+    void resp.body?.cancel().catch(() => {})
+  } catch (err) {
+    const note = `接口无法访问：${errorMessage(err)}`
+    videoErrorDetail.value = videoErrorDetail.value ? `${videoErrorDetail.value}；${note}` : note
+  }
+  if (mediaError) {
+    console.error('视频播放失败', { url, code: mediaError.code, message: mediaError.message })
+  }
+}
+
+function onVideoError() {
+  videoFailed.value = true
+  videoReady.value = false
+  const mediaError = videoRef.value?.error ?? null
+  const url = videoRef.value?.currentSrc || videoSrc.value
+  if (mediaError) {
+    const reason = MEDIA_ERROR_REASONS[mediaError.code] ?? '未知错误'
+    videoErrorDetail.value = `${reason}（错误码 ${mediaError.code}）`
+  } else {
+    videoErrorDetail.value = ''
+  }
+  if (typeof navigator !== 'undefined' && /Electron|\bCode\//.test(navigator.userAgent)) {
+    videoErrorHint.value =
+      '检测到当前是 VS Code / Electron 内置浏览器（Simple Browser），它的音视频解码能力有限（可能不支持 AAC 音轨或 AV1 编码）。请在 Chrome / Edge / Safari 中打开本页面预览。'
+  } else {
+    videoErrorHint.value = ''
+  }
+  void diagnoseVideoFailure(url, mediaError)
+}
+
+function retryVideo() {
+  resetVideoState()
+  videoAttempt.value += 1
+}
+
+const truncated = computed(() => textContent.value.length >= MAX_TEXT_BYTES)
+
+const subtitle = computed(() => {
+  const file = props.file
+  if (!file) {
+    return ''
+  }
+  return `${resolveFileKind(file.is_dir, file.name, file.mime_type).label} · ${formatSize(file.size)}`
+})
+
+const footerInfo = computed(() => {
+  const file = props.file
+  if (!file) {
+    return ''
+  }
+  return `大小 ${formatSize(file.size)} · 修改于 ${formatDate(file.UpdatedAt || file.CreatedAt)}`
+})
+
+/** 简单清洗 marked 生成的 HTML，阻断脚本注入 */
+function sanitizeHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('script, style, iframe, object, embed, link, meta, form').forEach((el) => el.remove())
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      const value = attr.value.trim()
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name)
+      } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^\s*javascript:/i.test(value)) {
+        el.removeAttribute(attr.name)
+      }
+    }
+  })
+  return doc.body.innerHTML
+}
+
+const markdownHtml = computed(() => {
+  if (kind.value !== 'markdown' || !textContent.value) {
+    return ''
+  }
+  try {
+    return sanitizeHtml(marked.parse(textContent.value) as string)
+  } catch {
+    return `<pre>${textContent.value.replace(/[<>&]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[ch] as string)}</pre>`
+  }
+})
+
+async function load() {
+  const file = props.file
+  error.value = ''
+  if (!file) {
+    return
+  }
+
+  // 二进制内容由浏览器直接通过流地址加载
+  if (!isTextLike.value) {
+    textContent.value = ''
+    return
+  }
+
+  const token = ++requestToken
+  loading.value = true
+  textContent.value = ''
+  try {
+    const content = await fetchFileText(file.id, MAX_TEXT_BYTES)
+    if (token !== requestToken) {
+      return
+    }
+    textContent.value = typeof content === 'string' ? content : ''
+  } catch (err) {
+    if (token !== requestToken) {
+      return
+    }
+    error.value = errorMessage(err, '读取文件内容失败')
+  } finally {
+    if (token === requestToken) {
+      loading.value = false
+    }
+  }
+}
+
+watch(
+  [open, () => props.file?.id],
+  ([visible]) => {
+    resetVideoState()
+    videoAttempt.value = 0
+    if (!visible) {
+      requestToken += 1
+      loading.value = false
+      error.value = ''
+      textContent.value = ''
+      return
+    }
+    if (kind.value === 'none') {
+      error.value = '该文件类型暂不支持在线预览，请下载后查看'
+      return
+    }
+    void load()
+  }
+)
+
+</script>

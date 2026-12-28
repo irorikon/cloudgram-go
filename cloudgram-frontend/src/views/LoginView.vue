@@ -1,71 +1,120 @@
 <template>
-  <div class="login-view">
-    <login-page
-      :loading="loading"
-      @login="handleLogin"
-    />
+  <div class="flex h-full items-center justify-center overflow-y-auto px-4 py-10">
+    <div class="w-full max-w-sm">
+      <div class="mb-8 flex flex-col items-center gap-3">
+        <AppLogo class="h-14 w-14" />
+        <div class="text-center">
+          <h1 class="text-lg font-semibold tracking-tight">CloudGram</h1>
+          <p class="mt-1 text-xs text-[var(--text-muted)]">基于 Telegram 的无限存储云盘</p>
+        </div>
+      </div>
+
+      <form
+        class="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl shadow-black/40"
+        @submit.prevent="onSubmit"
+      >
+        <div class="flex flex-col gap-4">
+          <div class="flex flex-col gap-1.5">
+            <label class="field-label" for="login-username">用户名</label>
+            <input
+              id="login-username"
+              v-model.trim="form.username"
+              class="input"
+              type="text"
+              autocomplete="username"
+              placeholder="请输入用户名"
+              :disabled="loading"
+              required
+            />
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="field-label" for="login-password">密码</label>
+            <input
+              id="login-password"
+              v-model="form.password"
+              class="input"
+              type="password"
+              autocomplete="current-password"
+              placeholder="请输入密码"
+              :disabled="loading"
+              required
+            />
+          </div>
+
+          <p
+            v-if="error"
+            class="flex items-start gap-1.5 rounded-md border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]"
+          >
+            <TriangleAlert :size="14" class="mt-0.5 shrink-0" />
+            <span class="break-words">{{ error }}</span>
+          </p>
+
+          <button type="submit" class="btn-primary w-full py-2 text-sm" :disabled="loading">
+            <LoaderCircle v-if="loading" :size="15" class="animate-spin" />
+            <span>{{ loading ? '登录中…' : '登录' }}</span>
+          </button>
+        </div>
+      </form>
+
+      <div class="mt-6 flex items-center justify-center gap-4 text-[11px] text-[var(--text-muted)]">
+        <RouterLink class="transition-colors hover:text-[var(--primary)]" to="/about">
+          关于 CloudGram
+        </RouterLink>
+        <span class="text-[var(--border-subtle)]">·</span>
+        <a
+          class="inline-flex items-center gap-1 transition-colors hover:text-[var(--primary)]"
+          href="https://github.com/irorikon/cloudgram-go"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Github :size="12" />
+          GitHub
+        </a>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
-import { useMessage, useLoadingBar } from 'naive-ui';
-import LoginPage from '../components/LoginPage.vue';
-import { login } from '@/api/auth';
-import { useUserStore } from '@/store/user';
-import type { LoginParams } from '@/types/login';
+import { reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Github, LoaderCircle, TriangleAlert } from 'lucide-vue-next'
+import AppLogo from '@/components/AppLogo.vue'
+import { login } from '@/api/auth'
+import { errorMessage, toast } from '@/utils/toast'
 
-// 状态管理
-const loading = ref(false);
-const message = useMessage();
-const loadingBar = useLoadingBar();
-const router = useRouter();
-const userStore = useUserStore();
+const route = useRoute()
+const router = useRouter()
 
-// 处理登录
-const handleLogin = async (data: LoginParams) => {
-  loading.value = true;
-  try {
-    loadingBar.start();
-    
-    // 调用实际的登录 API
-    const response = await login(data);
-    
-    // 登录成功后设置用户信息到 store
-    userStore.setUsername(data.username);
-    if (response.token) {
-      userStore.setToken(response.token);
-    }
-    
-    loadingBar.finish();
-    message.success(`登录成功，欢迎回来！`);
-    router.replace({ path: '/', query: { from: 'login' } });
-  } catch (error: any) {
-    loadingBar.error();
-    // 错误处理已经在 api/auth.ts 中处理
-    if (error.code === 401) {
-      message.error('用户名或密码错误');
-    } else if (error.code === 429) {
-      message.error('请求过于频繁，请稍后重试');
-    } else if (error.code === 500) {
-      message.error('服务器错误，请稍后重试');
-    } else if (error.message?.includes('网络错误') || error.message?.includes('Network')) {
-      message.error('网络连接失败，请检查网络');
-    } else if (error.message?.includes('请求超时') || error.message?.includes('timeout')) {
-      message.error('请求超时，请稍后重试');
-    } else {
-      message.error('登录失败，请检查账号密码');
-    }
-  } finally {
-    loading.value = false;
+const form = reactive({
+  username: '',
+  password: '',
+})
+
+const loading = ref(false)
+const error = ref('')
+
+async function onSubmit() {
+  if (loading.value) {
+    return
   }
-};
-</script>
+  error.value = ''
+  if (!form.username || !form.password) {
+    error.value = '请输入用户名和密码'
+    return
+  }
 
-<style scoped>
-.login-view {
-  width: 100%;
-  min-height: 100vh;
+  loading.value = true
+  try {
+    await login({ username: form.username, password: form.password })
+    toast.success('登录成功')
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    await router.replace(redirect && redirect.startsWith('/') ? redirect : '/')
+  } catch (err) {
+    error.value = errorMessage(err, '登录失败，请检查用户名和密码')
+  } finally {
+    loading.value = false
+  }
 }
-</style>
+</script>

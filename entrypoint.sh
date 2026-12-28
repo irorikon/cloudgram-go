@@ -14,12 +14,12 @@ if [ -n "$LISTEN" ]; then
     ARGS="$ARGS -L '$LISTEN'"
 fi
 
-# Add authentication user if specified
+# Add initial account username if specified (only used to create the account on first run; defaults to admin)
 if [ -n "$AUTH_USER" ]; then
     ARGS="$ARGS -U '$AUTH_USER'"
 fi
 
-# Add authentication password if specified
+# Add initial account password if specified (only used on first run; a random password is generated and printed when empty)
 if [ -n "$AUTH_PASSWORD" ]; then
     ARGS="$ARGS -P '$AUTH_PASSWORD'"
 fi

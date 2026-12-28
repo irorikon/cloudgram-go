@@ -12,5 +12,8 @@ func (a *AuthRouter) InitAuthRouter(Router *gin.RouterGroup) {
 	authRouter := Router.Group("auth").Use(middleware.JWTAuth())
 	{
 		authRouter.GET("refresh", systemAuthApi.Refresh)
+		authRouter.GET("profile", systemAuthApi.Profile)
+		authRouter.PUT("account", systemAuthApi.UpdateAccount)
+		authRouter.POST("logout", systemAuthApi.Logout)
 	}
 }

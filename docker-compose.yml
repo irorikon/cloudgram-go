@@ -8,8 +8,10 @@ services:
       - "5244:5244"
     environment:
       - LISTEN=:5244
-      - AUTH_USER=your_username
-      - AUTH_PASSWORD=your_password
+      # 初始账号：仅在首次启动（账户表为空）时生效，之后以数据库中的账户为准
+      # 用户名留空默认为 admin；密码留空会随机生成并在首次启动日志中打印一次，登录后可在页面修改
+      - AUTH_USER=
+      - AUTH_PASSWORD=
       - TELEGRAM_BOT_TOKEN=your_telegram_bot_token
       - DB_TYPE=sqlite
       - DB_DSN=

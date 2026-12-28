@@ -1,7 +1,6 @@
 export interface BreadcrumbItem {
-    id: string
-    isDir: boolean
-    mimeType?: string
-    name: string
-    root?: boolean
+  id: string
+  name: string
+  root?: boolean
 }
+

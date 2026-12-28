@@ -200,7 +200,10 @@ func compareVerify(value reflect.Value, VerifyStr string) bool {
 
 func isBlank(value reflect.Value) bool {
 	switch value.Kind() {
-	case reflect.String, reflect.Slice:
+	case reflect.String:
+		// 仅包含空白字符的字符串同样视为空
+		return strings.TrimSpace(value.String()) == ""
+	case reflect.Slice:
 		return value.Len() == 0
 	case reflect.Bool:
 		return !value.Bool()

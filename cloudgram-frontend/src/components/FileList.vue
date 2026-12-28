@@ -1,473 +1,451 @@
 <template>
-  <div class="file-list" @contextmenu.prevent="handleGlobalContextMenu">
-    <n-data-table :key="'file-table-' + tableRenderKey" ref="dataTableRef" :columns="columns" :data="files"
-      :row-key="getRowKey" :bordered="false" :loading="loading" size="medium"
-      @update:checked-row-keys="handleSelectionChange" :style="{ minHeight: minHeight }" />
-  </div>
+  <div class="flex flex-col">
+    <!-- 多选操作条 -->
+    <div
+      v-if="selectedIds.length > 0"
+      class="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--primary)]/5 px-3 py-2 text-[11px]"
+    >
+      <span class="text-[var(--text-secondary)]">
+        已选择 <strong class="text-[var(--primary)]">{{ selectedIds.length }}</strong> 项
+      </span>
+      <button type="button" class="btn-secondary !h-7 !px-2 !py-0" @click="emit('download', selectedFiles)">
+        <Download :size="12" />
+        下载 / 打包
+      </button>
+      <button type="button" class="btn-secondary !h-7 !px-2 !py-0" @click="emit('move', selectedFiles)">
+        <FolderInput :size="12" />
+        移动
+      </button>
+      <button type="button" class="btn-danger !h-7 !px-2 !py-0" @click="emit('delete', selectedFiles)">
+        <Trash2 :size="12" />
+        删除
+      </button>
+      <button type="button" class="btn-icon !h-7 !w-auto !px-2 text-[11px]" @click="clearSelection">
+        取消选择
+      </button>
+    </div>
 
-  <!-- 右键菜单 -->
-  <n-dropdown ref="contextMenuRef" :options="contextMenuOptions" :show="showContextMenu" :x="contextMenuX"
-    :y="contextMenuY" @select="handleContextMenuItemSelect" @clickoutside="hideContextMenu" placement="bottom-start" />
+    <!-- 表头 -->
+    <div
+      class="sticky top-0 z-10 grid grid-cols-[28px_minmax(0,1fr)_84px_132px_152px] items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-[11px] text-[var(--text-muted)] max-sm:grid-cols-[28px_minmax(0,1fr)_152px]"
+    >
+      <input
+        type="checkbox"
+        class="h-3.5 w-3.5 cursor-pointer"
+        :checked="allSelected"
+        :indeterminate="someSelected"
+        :disabled="files.length === 0"
+        aria-label="全选"
+        @change="toggleAll"
+      />
+      <button
+        type="button"
+        class="flex w-fit cursor-pointer items-center gap-1 transition-colors hover:text-[var(--text-primary)]"
+        @click="toggleSort('name')"
+      >
+        <span>名称</span>
+        <ArrowUp v-if="sortKey === 'name' && sortDir === 'asc'" :size="11" />
+        <ArrowDown v-else-if="sortKey === 'name'" :size="11" />
+      </button>
+      <button
+        type="button"
+        class="flex cursor-pointer items-center gap-1 transition-colors hover:text-[var(--text-primary)] max-sm:hidden"
+        @click="toggleSort('size')"
+      >
+        <span>大小</span>
+        <ArrowUp v-if="sortKey === 'size' && sortDir === 'asc'" :size="11" />
+        <ArrowDown v-else-if="sortKey === 'size'" :size="11" />
+      </button>
+      <button
+        type="button"
+        class="flex cursor-pointer items-center gap-1 transition-colors hover:text-[var(--text-primary)] max-sm:hidden"
+        @click="toggleSort('updated')"
+      >
+        <span>修改时间</span>
+        <ArrowUp v-if="sortKey === 'updated' && sortDir === 'asc'" :size="11" />
+        <ArrowDown v-else-if="sortKey === 'updated'" :size="11" />
+      </button>
+      <span class="text-right">操作</span>
+    </div>
+
+    <!-- 加载中 -->
+    <div v-if="loading" class="divide-y divide-[var(--border-muted)]">
+      <div v-for="n in 6" :key="n" class="flex items-center gap-3 px-3 py-3">
+        <div class="h-3.5 w-3.5 animate-pulse rounded bg-[var(--surface-high)]" />
+        <div class="h-4 w-4 animate-pulse rounded bg-[var(--surface-high)]" />
+        <div class="h-3 animate-pulse rounded bg-[var(--surface-high)]" :style="{ width: `${30 + n * 7}%` }" />
+      </div>
+    </div>
+
+    <div
+      v-else-if="error"
+      class="flex flex-col items-center justify-center gap-3 px-4 py-14 text-center"
+    >
+      <TriangleAlert :size="26" class="text-[var(--danger)]" />
+      <div class="text-xs text-[var(--danger)]">{{ error }}</div>
+      <button type="button" class="btn-secondary" @click="emit('refresh')">
+        <RefreshCw :size="13" />
+        重新加载
+      </button>
+    </div>
+
+    <div
+      v-else-if="files.length === 0"
+      class="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center"
+    >
+      <FolderOpen :size="34" class="text-[var(--text-muted)] opacity-60" />
+      <p class="text-xs text-[var(--text-secondary)]">当前目录为空</p>
+      <p class="text-[11px] text-[var(--text-muted)]">上传文件、新建文件夹，或直接把文件 / 文件夹拖到此处</p>
+    </div>
+
+    <ul v-else class="divide-y divide-[var(--border-muted)]">
+      <li
+        v-for="file in sortedFiles"
+        :key="file.id"
+        class="group grid cursor-pointer grid-cols-[28px_minmax(0,1fr)_84px_132px_152px] items-center gap-2 px-3 py-2 transition-colors select-none max-sm:grid-cols-[28px_minmax(0,1fr)_152px]"
+        :class="selectedSet.has(file.id) ? 'bg-[var(--primary)]/10' : 'hover:bg-[var(--surface-low)]'"
+        @click="emit('open', file)"
+        @contextmenu.prevent="openMenu($event, file)"
+      >
+        <input
+          type="checkbox"
+          class="h-3.5 w-3.5 cursor-pointer"
+          :checked="selectedSet.has(file.id)"
+          :aria-label="`选择 ${file.name}`"
+          @click.stop
+          @change="toggleSelect(file.id)"
+        />
+
+        <div class="flex min-w-0 items-center gap-2.5">
+          <span
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-low)]"
+          >
+            <component :is="kindOf(file).icon" :size="15" :class="kindOf(file).color" />
+          </span>
+          <div class="flex min-w-0 flex-col">
+            <span class="truncate text-xs text-[var(--text-primary)]" :title="file.name">
+              {{ file.name }}
+            </span>
+            <span class="truncate text-[10px] text-[var(--text-muted)] sm:hidden">
+              {{ kindOf(file).label }}
+              <template v-if="!file.is_dir"> · {{ formatSize(file.size) }}</template>
+              · {{ formatDate(file.UpdatedAt || file.CreatedAt) }}
+            </span>
+          </div>
+        </div>
+
+        <span class="text-[11px] text-[var(--text-secondary)] tabular-nums max-sm:hidden">
+          {{ file.is_dir ? '—' : formatSize(file.size) }}
+        </span>
+
+        <span class="text-[11px] text-[var(--text-muted)] tabular-nums max-sm:hidden">
+          {{ formatDate(file.UpdatedAt || file.CreatedAt) }}
+        </span>
+
+        <div class="flex items-center justify-end gap-0.5">
+          <button v-if="file.is_dir" type="button" class="btn-icon" title="打开文件夹" @click.stop="emit('open', file)">
+            <ChevronRight :size="15" />
+          </button>
+          <template v-else>
+            <button
+              v-if="canPreview(file)"
+              type="button"
+              class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+              title="预览"
+              @click.stop="emit('preview', file)"
+            >
+              <Eye :size="15" />
+            </button>
+            <button
+              type="button"
+              class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+              title="下载"
+              @click.stop="emit('download', [file])"
+            >
+              <Download :size="15" />
+            </button>
+          </template>
+          <button
+            type="button"
+            class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+            title="重命名"
+            @click.stop="emit('rename', file)"
+          >
+            <Pencil :size="14" />
+          </button>
+          <button
+            type="button"
+            class="btn-icon sm:opacity-0 sm:group-hover:opacity-100"
+            title="移动到…"
+            @click.stop="emit('move', [file])"
+          >
+            <FolderInput :size="15" />
+          </button>
+          <button
+            type="button"
+            class="btn-icon hover:!text-[var(--danger)] sm:opacity-0 sm:group-hover:opacity-100"
+            title="删除"
+            @click.stop="emit('delete', [file])"
+          >
+            <Trash2 :size="15" />
+          </button>
+        </div>
+      </li>
+    </ul>
+
+    <!-- 右键菜单 -->
+    <Teleport to="body">
+      <div
+        v-if="menu"
+        ref="menuEl"
+        class="fixed z-[70] w-44 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-container)] p-1 shadow-2xl shadow-black/60"
+        :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+        @contextmenu.prevent
+      >
+        <button v-if="menu.file.is_dir" type="button" class="menu-item" @click="runMenu('open')">
+          <FolderOpen :size="13" />
+          打开文件夹
+        </button>
+        <button v-else-if="canPreview(menu.file)" type="button" class="menu-item" @click="runMenu('preview')">
+          <Eye :size="13" />
+          预览
+        </button>
+        <button v-if="!menu.file.is_dir" type="button" class="menu-item" @click="runMenu('download')">
+          <Download :size="13" />
+          下载
+        </button>
+        <button type="button" class="menu-item" @click="runMenu('rename')">
+          <Pencil :size="13" />
+          重命名
+        </button>
+        <button type="button" class="menu-item" @click="runMenu('move')">
+          <FolderInput :size="13" />
+          移动到…
+        </button>
+        <div class="my-1 h-px bg-[var(--border)]" />
+        <button type="button" class="menu-item !text-[var(--danger)]" @click="runMenu('delete')">
+          <Trash2 :size="13" />
+          删除
+        </button>
+      </div>
+    </Teleport>
+
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, h, onMounted, watch, nextTick } from 'vue';
-import { NIcon, NDataTable, NDropdown } from 'naive-ui';
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  AddOutline,
-  PencilOutline,
-  TrashOutline,
-  DownloadOutline,
-  MoveOutline,
-  CloudUploadOutline,
-  RefreshOutline,
-  CheckboxOutline
-} from '@vicons/ionicons5';
-import { useBreadcrumbStore } from '@/store/breadcrumb';
-import { getIcon } from '@/utils/mimetype';
-import type { FileItem } from '@/types/file';
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Download,
+  Eye,
+  FolderInput,
+  FolderOpen,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-vue-next'
+import type { FileItem } from '@/types'
+import { canPreview as canPreviewFile, resolveFileKind } from '@/utils/fileType'
+import { formatDate, formatSize } from '@/utils/format'
 
-// 定义组件属性
-interface Props {
-  files: FileItem[];
-  loading: boolean;
+type SortKey = 'name' | 'size' | 'updated'
+type SortDir = 'asc' | 'desc'
+type MenuAction = 'open' | 'preview' | 'download' | 'rename' | 'move' | 'delete'
+
+const props = withDefaults(
+  defineProps<{
+    files: FileItem[]
+    loading?: boolean
+    error?: string
+    selectedIds?: string[]
+  }>(),
+  {
+    loading: false,
+    error: '',
+    selectedIds: () => [],
+  }
+)
+
+const emit = defineEmits<{
+  (e: 'update:selectedIds', ids: string[]): void
+  (e: 'open', file: FileItem): void
+  (e: 'preview', file: FileItem): void
+  (e: 'download', files: FileItem[]): void
+  (e: 'rename', file: FileItem): void
+  (e: 'move', files: FileItem[]): void
+  (e: 'delete', files: FileItem[]): void
+  (e: 'refresh'): void
+}>()
+
+const sortKey = ref<SortKey>('name')
+const sortDir = ref<SortDir>('asc')
+
+const menu = ref<{ x: number; y: number; file: FileItem } | null>(null)
+const menuEl = ref<HTMLElement | null>(null)
+
+const selectedSet = computed(() => new Set(props.selectedIds))
+
+const selectedFiles = computed(() =>
+  props.files.filter((file) => selectedSet.value.has(file.id))
+)
+
+const allSelected = computed(
+  () => props.files.length > 0 && props.files.every((file) => selectedSet.value.has(file.id))
+)
+
+const someSelected = computed(
+  () => !allSelected.value && props.files.some((file) => selectedSet.value.has(file.id))
+)
+
+const sortedFiles = computed(() => {
+  const direction = sortDir.value === 'asc' ? 1 : -1
+  return [...props.files].sort((a, b) => {
+    // 文件夹始终排在前面
+    if (a.is_dir !== b.is_dir) {
+      return a.is_dir ? -1 : 1
+    }
+    if (sortKey.value === 'size') {
+      return ((a.size ?? 0) - (b.size ?? 0)) * direction
+    }
+    if (sortKey.value === 'updated') {
+      const timeA = new Date(a.UpdatedAt || a.CreatedAt || 0).getTime()
+      const timeB = new Date(b.UpdatedAt || b.CreatedAt || 0).getTime()
+      return (timeA - timeB) * direction
+    }
+    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }) * direction
+  })
+})
+
+function kindOf(file: FileItem) {
+  return resolveFileKind(file.is_dir, file.name, file.mime_type)
 }
 
-const props = defineProps<Props>();
-
-// 定义事件
-interface Emits {
-  (e: 'folder-click', file: FileItem): void;
-  (e: 'file-operation', operation: string, file: FileItem | null): void;
-  (e: 'selection-operation', operation: string, selectedFiles: FileItem[]): void;
-  (e: 'file-click', file: FileItem): void;
+function canPreview(file: FileItem) {
+  return canPreviewFile(file.is_dir, file.name, file.mime_type)
 }
 
-const emit = defineEmits<Emits>();
-
-// Naive UI hooks
-const breadcrumbStore = useBreadcrumbStore();
-
-// 响应式数据
-const showContextMenu = ref(false);
-const contextMenuX = ref(0);
-const contextMenuY = ref(0);
-const minHeight = ref('300px');
-const currentFile = ref<FileItem | null>(null);
-const selectedCount = ref(0);
-const selectedFiles = ref<FileItem[]>([]);
-const showSelection = ref(false);
-// 表格实例
-const dataTableRef = ref();
-// 选中的行 keys
-const selectedRowKeys = ref<(string)[]>([]);
-// 表格重新渲染的 key
-const tableRenderKey = ref(0);
-
-// 表格列定义
-const columns = computed(() => [
-  ...(showSelection.value ? [{
-    type: 'selection' as const,
-    width: 36,
-    align: 'center' as const
-  }] : []),
-  {
-    title: selectedCount.value > 0 ? `已选择${selectedCount.value}项` : '文件名',
-    key: 'name',
-    align: 'left' as const,
-    minWidth: 260,
-    // ellipsis: true,
-    render: (row: FileItem) => {
-      return h('div', {
-        class: 'file-item',
-        onContextmenu: (event: MouseEvent) => handleRowContextMenu(event, row),
-        onClick: (event: MouseEvent) => handleRowClick(row, event)
-      }, [
-        h(NIcon, {
-          component: getIcon(row.is_dir, row.name, row.mime_type),
-          class: ['file-list-icon', { 'folder-icon': row.is_dir }],
-          color: "#1890ff",
-          size: '1.5rem'
-        }),
-        h('span', {
-          class: 'file-list-text',
-          title: row.name,
-        }, row.name)
-      ]);
-    }
-  },
-  {
-    title: '大小',
-    key: 'size',
-    width: 120,
-    align: 'right' as const,
-    render: (row: FileItem) => {
-      if (row.is_dir) {
-        return '-';
-      }
-      return formatFileSize(row.size);
-    }
-  },
-  {
-    title: '修改时间',
-    key: 'updated_at',
-    width: 200,
-    align: 'right' as const,
-    render: (row: FileItem) => formatDate(row.UpdatedAt)
-  },
-]);
-
-// 获取行键
-const getRowKey = (row: FileItem) => row.id;
-
-// 格式化日期
-const formatDate = (date: string): string => {
-  if (!date) return '-';
-
-  const d = new Date(date);
-  if (isNaN(d.getTime())) return '-';
-
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hours = String(d.getHours()).padStart(2, '0');
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const seconds = String(d.getSeconds()).padStart(2, '0');
-
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
-};
-
-// 格式化文件大小
-const formatFileSize = (size: number): string => {
-  if (size === 0) return '0 B';
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let unitIndex = 0;
-  let fileSize = size;
-
-  while (fileSize >= 1024 && unitIndex < units.length - 1) {
-    fileSize /= 1024;
-    unitIndex++;
+function toggleSort(key: SortKey) {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+    return
   }
+  sortKey.value = key
+  sortDir.value = key === 'updated' ? 'desc' : 'asc'
+}
 
-  return unitIndex === 0
-    ? `${fileSize} ${units[unitIndex]}`
-    : `${fileSize.toFixed(2)} ${units[unitIndex]}`;
-};
-
-// 处理选择变化
-const handleSelectionChange = (keys: any[]) => {
-  selectedRowKeys.value = keys;
-  selectedFiles.value = props.files.filter(file => keys.includes(file.id));
-  selectedCount.value = keys.length;
-};
-
-// 重置表格选择状态
-const resetTableSelection = async () => {
-  // 1. 清空选中的 keys
-  selectedRowKeys.value = [];
-
-  // 2. 更新内部状态
-  selectedFiles.value = [];
-  selectedCount.value = 0;
-
-  // 3. 等待 DOM 更新
-  await nextTick();
-
-  // 4. 强制表格重新渲染
-  tableRenderKey.value += 1;
-};
-
-// 监听文件列表变化
-watch(() => props.files, async (newFiles, oldFiles) => {
-  // 简单但有效的比较
-  if (newFiles.length !== oldFiles.length ||
-    JSON.stringify(newFiles.map(f => f.id)) !== JSON.stringify(oldFiles.map(f => f.id))) {
-    await resetTableSelection();
-  }
-}, { deep: true });
-
-// 处理文件点击
-const handleRowClick = (row: FileItem, event: MouseEvent) => {
-  // 如果是文件夹，则导航到文件夹路由
-  if (row.is_dir) {
-    breadcrumbStore.addCrumb({
-      id: row.id,
-      isDir: row.is_dir,
-      mimeType: row.mime_type,
-      name: row.name,
-    });
-    emit('folder-click', row);
+function toggleSelect(id: string) {
+  const next = [...props.selectedIds]
+  const index = next.indexOf(id)
+  if (index === -1) {
+    next.push(id)
   } else {
-    // 否则，触发文件点击事件用于预览
-    emit('file-click', row);
+    next.splice(index, 1)
   }
-};
+  emit('update:selectedIds', next)
+}
 
-// 计算并设置容器高度以填充可用空间
-const updateContainerHeight = () => {
-  // 获取视口高度
-  const viewportHeight = window.innerHeight;
+function toggleAll() {
+  if (allSelected.value) {
+    emit('update:selectedIds', [])
+    return
+  }
+  emit(
+    'update:selectedIds',
+    props.files.map((file) => file.id)
+  )
+}
 
-  // 计算已知组件占用的高度
-  const headerHeight = 64;
-  const breadcrumbHeight = 40;
-  const footerHeight = 64;
-  const margins = 40;
-  const filelistheader = 50;
+function clearSelection() {
+  emit('update:selectedIds', [])
+}
 
-  // 计算文件列表可用高度
-  const availableHeight = Math.max(
-    viewportHeight - headerHeight - breadcrumbHeight - footerHeight - margins - filelistheader,
-    300
-  );
-  // 设置容器高度
-  minHeight.value = `${availableHeight}px`;
-};
-
-// 显示右键菜单
-const showFileContextMenu = (event: MouseEvent, file: FileItem) => {
-  currentFile.value = file;
-  contextMenuX.value = event.clientX;
-  contextMenuY.value = event.clientY;
-  showContextMenu.value = true;
-};
-
-// 行右键菜单处理
-const handleRowContextMenu = (event: MouseEvent, file: FileItem) => {
-  event.preventDefault();
-  event.stopPropagation();
-  showFileContextMenu(event, file);
-};
-
-// 全局右键菜单处理（空白区域）
-const handleGlobalContextMenu = (event: MouseEvent) => {
-  currentFile.value = null;
-  contextMenuX.value = event.clientX;
-  contextMenuY.value = event.clientY;
-  showContextMenu.value = true;
-};
-
-// 右键菜单选项
-const contextMenuOptions = computed(() => {
-  const options = [];
-
-  const hasCurrentFile = currentFile.value
-
-  if (hasCurrentFile) {
-    if (selectedCount.value > 0) {
-      options.push(
-        {
-          label: '移动',
-          key: 'move',
-          icon: () => h(NIcon, {
-            component: MoveOutline,
-            size: 24,
-            color: '#ffb224'
-          }),
-        },
-        {
-          label: '多选',
-          key: 'selection',
-          icon: () => h(NIcon, {
-            component: CheckboxOutline,
-            size: 24,
-            color: '#1890ff'
-          }),
-        }
-      )
-    } else {
-      options.push(
-        {
-          label: '重命名',
-          key: 'rename',
-          icon: () => h(NIcon, {
-            component: PencilOutline,
-            size: 24,
-            color: '#6e56cf'
-          }),
-        },
-        {
-          label: '删除',
-          key: 'delete',
-          icon: () => h(NIcon, {
-            component: TrashOutline,
-            size: 24,
-            color: '#e5484d'
-          }),
-        },
-        {
-          label: '移动',
-          key: 'move',
-          icon: () => h(NIcon, {
-            component: MoveOutline,
-            size: 24,
-            color: '#ffb224'
-          }),
-        },
-        {
-          label: '下载',
-          key: 'download',
-          icon: () => h(NIcon, {
-            component: DownloadOutline,
-            size: 24,
-            color: '#05a2c2'
-          }),
-        },
-        {
-          label: '多选',
-          key: 'selection',
-          icon: () => h(NIcon, {
-            component: CheckboxOutline,
-            size: 24,
-            color: '#1890ff'
-          }),
-        }
-      );
+// 列表变化后剔除已不存在的选中项
+watch(
+  () => props.files,
+  (files) => {
+    if (props.selectedIds.length === 0) {
+      return
     }
-  } else {
-    options.push(
-      {
-        label: '新建目录',
-        key: 'new-folder',
-        icon: () => h(NIcon, {
-          component: AddOutline,
-          size: 24,
-          color: '#30a46c'
-        }),
-      },
-      {
-        label: '上传',
-        key: 'upload',
-        icon: () => h(NIcon, {
-          component: CloudUploadOutline,
-          size: 24,
-          color: '#1890ff'
-        }),
-      },
-      {
-        label: '刷新',
-        key: 'refresh',
-        icon: () => h(NIcon, {
-          component: RefreshOutline,
-          size: 24,
-          color: '#05a2c2'
-        }),
-      }
-    );
-  }
-
-  return options;
-});
-
-// 始终可点击的项目
-const alwaysClickableItems = ['new-folder', 'upload', 'refresh'];
-
-// 处理右键菜单项选择
-const handleContextMenuItemSelect = (key: string) => {
-  if (key === 'selection') {
-    showSelection.value = !showSelection.value;
-  } else {
-    if (showSelection.value && selectedRowKeys.value.length > 0 && !alwaysClickableItems.includes(key)) {
-      emit('selection-operation', key, selectedFiles.value)
-    } else {
-      emit('file-operation', key, currentFile.value)
+    const valid = new Set(files.map((file) => file.id))
+    const next = props.selectedIds.filter((id) => valid.has(id))
+    if (next.length !== props.selectedIds.length) {
+      emit('update:selectedIds', next)
     }
   }
-  hideContextMenu();
-};
+)
 
-// 隐藏右键菜单
-const hideContextMenu = () => {
-  showContextMenu.value = false;
-  currentFile.value = null;
-};
+function openMenu(event: MouseEvent, file: FileItem) {
+  const width = 180
+  const height = 230
+  const x = Math.min(event.clientX, window.innerWidth - width - 8)
+  const y = Math.min(event.clientY, window.innerHeight - height - 8)
+  menu.value = { x: Math.max(8, x), y: Math.max(8, y), file }
+}
 
-// 暴露方法
-defineExpose({
-  refresh: () => { },
-  getSelectedFiles: () => selectedFiles.value
-});
+function closeMenu() {
+  menu.value = null
+}
 
-onMounted(() => {
-  updateContainerHeight()
+function runMenu(action: MenuAction) {
+  const target = menu.value
+  closeMenu()
+  if (!target) {
+    return
+  }
+  const file = target.file
+  if (action === 'open') {
+    emit('open', file)
+  } else if (action === 'preview') {
+    emit('preview', file)
+  } else if (action === 'download') {
+    emit('download', [file])
+  } else if (action === 'rename') {
+    emit('rename', file)
+  } else if (action === 'move') {
+    emit('move', [file])
+  } else if (action === 'delete') {
+    emit('delete', [file])
+  }
+}
+
+function onWindowMouseDown(event: Event) {
+  if (!menu.value) {
+    return
+  }
+  // 菜单内部的点击（mousedown）不能关闭菜单，否则按钮的 click 事件永远不会触发
+  const target = event.target
+  if (target instanceof Node && menuEl.value?.contains(target)) {
+    return
+  }
+  closeMenu()
+}
+
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && menu.value) {
+    closeMenu()
+  }
+}
+
+watch(menu, (value) => {
+  if (value) {
+    window.addEventListener('mousedown', onWindowMouseDown)
+    window.addEventListener('keydown', onWindowKeydown)
+    window.addEventListener('scroll', onWindowMouseDown, true)
+  } else {
+    window.removeEventListener('mousedown', onWindowMouseDown)
+    window.removeEventListener('keydown', onWindowKeydown)
+    window.removeEventListener('scroll', onWindowMouseDown, true)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', onWindowMouseDown)
+  window.removeEventListener('keydown', onWindowKeydown)
+  window.removeEventListener('scroll', onWindowMouseDown, true)
 })
 </script>
 
-<style scoped>
-.file-list {
-  width: 100%;
-  min-height: 300px;
-  background-color: var(--n-color);
-  border-radius: var(--n-border-radius);
-  overflow: hidden;
-  border: 1px solid var(--n-border-color);
-}
-
-/* 强制 DataTable 使用固定布局 */
-:deep(.n-data-table-table) {
-  table-layout: fixed !important;
-}
-
-:deep(.n-data-table) {
-  --n-border-color: var(--n-border-color);
-  --n-color: var(--n-color);
-  --n-th-color: var(--n-th-color);
-  --n-th-color-hover: var(--n-th-color-hover);
-  --n-th-color-striped: var(--n-th-color-striped);
-  --n-td-color: var(--n-td-color);
-  --n-td-color-hover: var(--n-td-color-hover);
-  --n-td-color-striped: var(--n-td-color-striped);
-}
-
-:deep(.n-data-table-thead) {
-  border-bottom: 2px solid var(--n-border-color);
-}
-
-:deep(.n-data-table-th) {
-  font-weight: 600;
-  color: var(--n-text-color-1);
-  padding: 12px 8px;
-}
-
-:deep(.n-data-table-td) {
-  padding: 10px 16px;
-  /* 增加左右内边距到16px，为放大效果提供足够空间 */
-  border-bottom: 1px solid var(--n-border-color);
-}
-
-:deep(.n-data-table-tr:last-child .n-data-table-td) {
-  border-bottom: none;
-}
-
-:deep(.file-item) {
-  display: flex;
-  align-items: center;
-  gap: var(--gap-medium);
-  width: 100%;
-  cursor: pointer;
-  user-select: none;
-  transition: background-color 0.2s ease;
-}
-
-/* 文件名文本截断样式 */
-:deep(.file-list-text) {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis !important;
-  white-space: nowrap;
-}
-
-/* 鼠标悬停放大吸附效果 - 只应用于数据行，不包括表头 */
-:deep(.n-data-table-tbody .n-data-table-tr) {
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-  will-change: transform;
-}
-
-:deep(.n-data-table-tbody .n-data-table-tr:hover) {
-  transform: scale(1.02);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  z-index: 1;
-}
-</style>

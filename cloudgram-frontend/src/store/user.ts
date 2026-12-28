@@ -1,44 +1,34 @@
-import { defineStore } from "pinia";
+import { defineStore } from 'pinia'
 import router from '@/router'
 
-// 创建 User Store
-export const useUserStore = defineStore("user", {
+export const useUserStore = defineStore('user', {
   state: () => ({
-    username: "",
-    token: "",
-    keepAlive: false,
+    username: '',
+    token: '',
+    expiresAt: 0,
   }),
 
-  // 定义 getters
   getters: {
-    getUsername: (state) => state.username,
-    getToken: (state) => state.token,
-    getKeepAlive: (state) => state.keepAlive,
+    isLoggedIn: (state) => Boolean(state.token),
+    isExpired: (state) => state.expiresAt > 0 && Date.now() >= state.expiresAt,
   },
+
   actions: {
-    setUsername(username: string) {
-      this.username = username;
-    },
-    setToken(token: string) {
-      this.token = token;
-    },
-    setKeepAlive(keepAlive: boolean) {
-      this.keepAlive = keepAlive;
+    setSession(username: string, token: string, expiresAt = 0) {
+      this.username = username
+      this.token = token
+      this.expiresAt = expiresAt
     },
     clearUser() {
-      // 先执行路由跳转，避免持久化操作阻塞
-      router.replace('/login');
-
-      // 然后清除用户状态
-      this.token = "";
+      this.username = ''
+      this.token = ''
+      this.expiresAt = 0
     },
     logout() {
-      this.clearUser();
-    }
+      this.clearUser()
+      router.replace('/login')
+    },
   },
-  persist: true
-});
 
-export const useUserStoreWithOut = () => {
-  return useUserStore();
-}
+  persist: true,
+})

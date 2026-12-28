@@ -62,11 +62,12 @@ func GetUserName(c *gin.Context) string {
 	return claims.Username
 }
 
-// LoginToken 生成登录token
-func LoginToken(username string) (string, systemReq.CustomClaims, error) {
+// LoginToken 生成登录token，tokenVersion 为账户凭据版本（修改凭据后旧版本token失效）
+func LoginToken(username string, tokenVersion int) (string, systemReq.CustomClaims, error) {
 	j := NewJWT()
 	claims := j.CreateClaims(systemReq.BaseClaims{
-		Username: username,
+		Username:     username,
+		TokenVersion: tokenVersion,
 	})
 	token, err := j.GenerateToken(claims)
 	return token, claims, err

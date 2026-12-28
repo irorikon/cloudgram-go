@@ -39,7 +39,7 @@ func Routers() *gin.Engine {
 
 	// 1. 静态文件服务（必须在API路由之前）
 	// 然后执行打包命令 npm run build。在打开下面3行注释
-	Router.StaticFile("/favicon.ico", "./dist/favicon.ico")
+	Router.StaticFile("/favicon.svg", "./dist/favicon.svg")
 	Router.Static("/assets", "./dist/assets") // dist里面的静态资源
 
 	// 方便统一添加路由组前缀 多服务器上线使用

@@ -1,495 +1,617 @@
 <template>
-  <div class="layout">
-    <div class="content-container">
-      <Header />
-      <!-- 后续组件将在这里添加 -->
-      <Breadcrumb class="component-gap" @item-click="handleListFileItemClick" />
-      <FileList :files="fileList" :loading="loading" :showSelection="showSelection" class="component-gap"
-        @folder-click="handleListFileItemClick" @file-operation="handleFileOperation"
-        @selection-operation="handleSelectionOperation" @file-click="handleFileClick" />
-      <n-back-top :right="100" />
+  <div class="flex h-full flex-col bg-[var(--canvas)]">
+    <AppHeader @open-channel="channelOpen = true" />
+
+    <main
+      class="relative flex min-h-0 flex-1 flex-col"
+      @dragenter.prevent="onDragEnter"
+      @dragover.prevent="onDragOver"
+      @dragleave.prevent="onDragLeave"
+      @drop.prevent="onDrop"
+    >
+      <div class="border-b border-[var(--border)] bg-[var(--surface-low)]">
+        <div class="app-container flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4">
+          <PathBreadcrumb :crumbs="breadcrumbStore.crumbs" @navigate="onNavigate" />
+          <div class="ml-auto flex shrink-0 items-center gap-1.5">
+            <button type="button" class="btn-primary" @click="uploadOpen = true">
+              <Upload :size="13" />
+              <span>上传</span>
+            </button>
+            <button type="button" class="btn-secondary" @click="newFolderOpen = true">
+              <FolderPlus :size="13" />
+              <span class="max-sm:hidden">新建文件夹</span>
+            </button>
+            <button
+              type="button"
+              class="btn-icon"
+              title="刷新当前目录"
+              :disabled="loading"
+              @click="loadFiles"
+            >
+              <RefreshCw :size="14" :class="loading ? 'animate-spin' : ''" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="min-h-0 flex-1 overflow-y-auto">
+        <div class="app-container px-3 py-3 sm:px-4">
+          <div class="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+            <FileList
+              v-model:selected-ids="selectedIds"
+              :files="files"
+              :loading="loading"
+              :error="error"
+              @open="onFileOpen"
+              @preview="onPreview"
+              @download="onDownload"
+              @rename="onRename"
+              @move="onMove"
+              @delete="onDelete"
+              @refresh="loadFiles"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="dragActive"
+        class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[var(--primary)]/10 p-4"
+      >
+        <div
+          class="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--primary)] bg-[var(--surface)] px-8 py-6 text-center shadow-lg"
+        >
+          <CloudUpload :size="28" class="text-[var(--primary)]" />
+          <p class="text-sm font-medium text-[var(--text-primary)]">
+            松开即可上传到「{{ currentFolderName }}」
+          </p>
+          <p class="text-[11px] text-[var(--text-muted)]">
+            支持文件与文件夹，文件夹会按原有层级递归上传
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <AppFooter :file-count="fileCount" :folder-count="folderCount" />
+
+    <div
+      v-if="dropUploadActive"
+      class="fixed right-3 bottom-3 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xl sm:right-4 sm:bottom-4"
+    >
+      <div class="flex items-center gap-2">
+        <LoaderCircle :size="14" class="shrink-0 animate-spin text-[var(--primary)]" />
+        <span class="min-w-0 flex-1 truncate text-xs font-medium text-[var(--text-primary)]">
+          正在上传到「{{ dropUploadTargetName }}」
+        </span>
+        <button
+          type="button"
+          class="btn-icon !h-6 !w-6"
+          title="停止上传"
+          :disabled="dropUploadCancel"
+          @click="dropUploadCancel = true"
+        >
+          <CircleX :size="13" />
+        </button>
+      </div>
+      <p class="mt-1 truncate text-[11px] text-[var(--text-muted)]">
+        {{ dropUploadProgress.currentName || '正在准备…' }}
+      </p>
+      <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-high)]">
+        <div
+          class="h-full rounded-full bg-[var(--primary)] transition-all"
+          :style="{ width: `${dropUploadProgress.percent}%` }"
+        />
+      </div>
+      <div class="mt-1.5 flex items-center justify-between text-[10px] text-[var(--text-muted)] tabular-nums">
+        <span>{{ dropUploadProgress.percent }}%</span>
+        <span>
+          已完成 {{ dropUploadProgress.finishedFiles }} / {{ dropUploadProgress.totalFiles }}
+          <template v-if="dropUploadProgress.failedFiles > 0">
+            · 失败 {{ dropUploadProgress.failedFiles }}
+          </template>
+        </span>
+      </div>
     </div>
-    <Footer />
 
-    <!-- 统一的操作对话框 -->
-    <n-modal v-model:show="showOperationModal" preset="card" :mask-closable="false" :closable="false"
-      :close-on-esc="false" @close="handleOperationCancel" :style="operationModalStyle">
-      <template v-if="currentOperation === 'rename'">
-        <Rename :model-value="currentOperationFile?.name || ''" @confirm="handleRenameConfirm"
-          @cancel="handleOperationCancel" />
-      </template>
-      <template v-else-if="currentOperation === 'move'">
-        <MoveFile :visible="showOperationModal" @confirm="handleMoveConfirm" @cancel="handleOperationCancel" />
-      </template>
-      <template v-else-if="currentOperation === 'new-folder'">
-        <NewFolder :existing-files="fileList" @confirm="handleNewFolderConfirm" @cancel="handleOperationCancel" />
-      </template>
-      <template v-else-if="currentOperation === 'delete'">
-        <DeleteFile :file="currentOperationFile!" @confirm="handleDeleteConfirm" @cancel="handleOperationCancel" />
-      </template>
-      <template v-else-if="currentOperation === 'download'">
-        <Download :file="currentOperationFile!" @cancel="handleOperationCancel" />
-      </template>
-      <template v-else-if="currentOperation === 'upload'">
-        <Upload @refresh-filelist="handleUploadRefreshFilelist" @cancel="handleOperationCancel" />
-      </template>
-    </n-modal>
-
-    <!-- 独立的预览组件 -->
-    <Preview ref="previewRef" :file-id="previewFileId" @close="handlePreviewClose" />
+    <ChannelModal v-model="channelOpen" />
+    <NewFolderModal
+      v-model="newFolderOpen"
+      :parent-id="parentId"
+      :channel-id="activeChannelId"
+      @created="onCreated"
+    />
+    <UploadModal v-model="uploadOpen" :parent-id="parentId" @uploaded="loadFiles" />
+    <RenameModal v-model="renameOpen" :file="renameTarget" @renamed="onRenamed" />
+    <MoveModal
+      v-model="moveOpen"
+      :files="moveTargets"
+      :current-parent-id="parentId"
+      @moved="onMoved"
+    />
+    <DeleteModal v-model="deleteOpen" :files="deleteTargets" @deleted="onDeleted" />
+    <DownloadModal v-model="downloadOpen" :files="downloadTargets" />
+    <FilePreviewModal v-model="previewOpen" :file="previewFile" />
   </div>
 </template>
-<script setup lang="ts">
-import Header from '../components/Header.vue'
-import Breadcrumb from '../components/Breadcrumb.vue'
-import Footer from '../components/Footer.vue'
-import FileList from '../components/FileList.vue'
-import Rename from '../components/Rename.vue'
-import MoveFile from '../components/MoveFile.vue'
-import NewFolder from '../components/NewFolder.vue'
-import DeleteFile from '../components/DeleteFile.vue'
-import Download from '../components/Download.vue'
-import Upload from '../components/Upload.vue'
-import Preview from '../components/Preview.vue'
 
-import type { FileItem } from '@/types/file'
-import { useUserStore } from '@/store/user'
-import { getFilesByParentId, renameFile, moveFile, createFile, deleteFile } from '@/api/file'
-import { refreshToken } from '@/api/auth'
-import { getOneChannel } from '@/api/channel'
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { CircleX, CloudUpload, FolderPlus, LoaderCircle, RefreshCw, Upload } from 'lucide-vue-next'
+import AppFooter from '@/components/AppFooter.vue'
+import AppHeader from '@/components/AppHeader.vue'
+import ChannelModal from '@/components/ChannelModal.vue'
+import DeleteModal from '@/components/DeleteModal.vue'
+import DownloadModal from '@/components/DownloadModal.vue'
+import FileList from '@/components/FileList.vue'
+import FilePreviewModal from '@/components/FilePreviewModal.vue'
+import MoveModal from '@/components/MoveModal.vue'
+import NewFolderModal from '@/components/NewFolderModal.vue'
+import PathBreadcrumb from '@/components/PathBreadcrumb.vue'
+import RenameModal from '@/components/RenameModal.vue'
+import UploadModal from '@/components/UploadModal.vue'
+import { listChannels } from '@/api/channel'
+import { getFileById, getFilesByParentId } from '@/api/file'
 import { useBreadcrumbStore } from '@/store/breadcrumb'
 import { useChannelStore } from '@/store/channel'
-import { onMounted, ref, computed } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { useMessage, useLoadingBar, NModal, NBackTop } from 'naive-ui'
+import type { ChannelItem, FileItem } from '@/types'
+import type { BreadcrumbItem } from '@/types/breadcrumb'
+import { downloadFile } from '@/utils/download'
+import { collectDropEntries, runDropUpload } from '@/utils/dropUpload'
+import type { DropUploadProgress, DropUploadResult } from '@/utils/dropUpload'
+import { errorMessage, toast } from '@/utils/toast'
 
-// 操作类型枚举
-type OperationType = 'rename' | 'move' | 'download' | 'delete' | 'new-folder' | 'refresh' | 'upload' | 'selection' | null
-
-// 获取用户 store 和路由
-const userStore = useUserStore()
+const route = useRoute()
 const router = useRouter()
-const route = useRoute()  // 添加 route 引用
 const breadcrumbStore = useBreadcrumbStore()
-const message = useMessage()
-const loadingBar = useLoadingBar();
 const channelStore = useChannelStore()
 
-// 判断是否来自登录页面
-const isFromLogin = computed(() => {
-  return route.query.from === 'login'
+const files = ref<FileItem[]>([])
+const loading = ref(true)
+const error = ref('')
+const selectedIds = ref<string[]>([])
+
+const channelOpen = ref(false)
+const newFolderOpen = ref(false)
+const uploadOpen = ref(false)
+const renameOpen = ref(false)
+const moveOpen = ref(false)
+const deleteOpen = ref(false)
+const downloadOpen = ref(false)
+const previewOpen = ref(false)
+
+const renameTarget = ref<FileItem | null>(null)
+const moveTargets = ref<FileItem[]>([])
+const deleteTargets = ref<FileItem[]>([])
+const downloadTargets = ref<FileItem[]>([])
+const previewFile = ref<FileItem | null>(null)
+
+/** 拖入上传：拖拽中的高亮遮罩与上传进度面板状态 */
+const dragActive = ref(false)
+const dropUploadActive = ref(false)
+const dropUploadCancel = ref(false)
+const dropUploadTargetName = ref('根目录')
+const dropUploadProgress = ref<DropUploadProgress>({
+  totalFiles: 0,
+  finishedFiles: 0,
+  failedFiles: 0,
+  percent: 0,
+  currentName: '',
+})
+// dragenter / dragleave 在子元素间移动时会成对触发，用计数避免遮罩闪烁
+let dragDepth = 0
+
+let loadSeq = 0
+let syncSeq = 0
+let lastChannelId = 0
+
+/** 频道列表校准完成前不加载文件，避免用错误的频道发起请求 */
+const channelReady = ref(false)
+
+/** 当前频道 ID，0 表示尚未选择频道 */
+const activeChannelId = computed(() => channelStore.channel?.channelId ?? 0)
+
+/** URL 路径中的当前目录 ID，根目录时为空字符串 */
+const routeFolderId = computed(() => {
+  const raw = route.params.folderId
+  return typeof raw === 'string' ? raw : ''
 })
 
-// 文件列表和加载状态
-const fileList = ref<FileItem[]>([])
-const loading = ref(false)
-const showSelection = ref(false)
+const parentId = computed(() => breadcrumbStore.currentId || null)
 
-// 统一的操作状态
-const showOperationModal = ref(false)
-const currentOperation = ref<OperationType>(null)
-const currentOperationFile = ref<FileItem | null>(null)
-const currentOperationFiles = ref<FileItem[]>([])
-// 删除 Telegram 进度相关
-const deleteProgress = ref(0)
-const totalChunks = ref(0)
-const processedChunks = ref(0)
+const folderCount = computed(() => files.value.filter((file) => file.is_dir).length)
 
-// 预览相关状态
-const previewRef = ref<InstanceType<typeof Preview> | null>(null)
-const previewFileId = ref('')
+const fileCount = computed(() => files.value.length - folderCount.value)
 
-// 模态框样式
-const operationModalStyle = {
-  top: '-20vh',
-  transform: 'translateY(0)',
-  width: '480px',
-  minWidth: '300px',
-  maxWidth: '75vw'
+/** 当前所在目录名称（用于拖入提示 / 进度面板标题） */
+const currentFolderName = computed(() => breadcrumbStore.currentName)
+
+async function loadFiles() {
+  const channelId = activeChannelId.value
+  if (!channelReady.value || !channelId) {
+    return
+  }
+  const seq = ++loadSeq
+  const target = breadcrumbStore.currentId || null
+  loading.value = true
+  error.value = ''
+  try {
+    const list = await getFilesByParentId(target, channelId)
+    if (seq !== loadSeq || channelId !== activeChannelId.value) {
+      return
+    }
+    files.value = Array.isArray(list) ? list : []
+  } catch (err) {
+    if (seq !== loadSeq || channelId !== activeChannelId.value) {
+      return
+    }
+    files.value = []
+    error.value = errorMessage(err, '加载文件列表失败')
+  } finally {
+    if (seq === loadSeq) {
+      loading.value = false
+    }
+  }
 }
 
-// 组件挂载时检查 token
-onMounted(() => {
-  // 如果来自登录页面，可以在这里执行特定的逻辑
-  if (!isFromLogin.value) {
-    // 检查用户 token 是否存在
-    if (!userStore.getToken) {
-      // 如果 token 不存在，重定向到登录页面
-      router.replace('/login')
-    } else if (userStore.getKeepAlive) {
-      // 刷新 Token
-      refreshToken()
-      loadFiles(null)
+/** 通过 parent_id 逐级回溯，重建「根 → 当前目录」的路径链，并校验目录属于当前频道 */
+async function fetchCrumbChain(folderId: string, channelId: number): Promise<BreadcrumbItem[]> {
+  const chain: BreadcrumbItem[] = []
+  const visited = new Set<string>()
+  let cursor = folderId
+  while (cursor) {
+    if (visited.has(cursor) || chain.length >= 32) {
+      throw new Error('目录层级异常')
     }
-  } else {
-    loadFiles(null)
+    visited.add(cursor)
+    const detail = await getFileById(cursor)
+    if (!detail || !detail.is_dir) {
+      throw new Error('目录不存在或已被删除')
+    }
+    if ((detail.channel_id ?? 0) !== channelId) {
+      throw new Error('该目录不属于当前频道')
+    }
+    chain.unshift({ id: detail.id, name: detail.name })
+    cursor = detail.parent_id || ''
   }
-})
+  return chain
+}
 
-const loadingStatus = (status: boolean) => {
-  if (status) {
-    loading.value = true
-    loadingBar.start();
-  } else {
+function folderLocation(id: string) {
+  return id ? { name: 'home', params: { folderId: id } } : { name: 'home' }
+}
+
+/** 让面包屑与 URL 路径参数保持同步，再加载当前目录内容 */
+async function syncFromRoute() {
+  if (!channelReady.value) {
+    return
+  }
+  const seq = ++syncSeq
+  const folderId = routeFolderId.value
+  const channelId = activeChannelId.value
+  selectedIds.value = []
+
+  if (!channelId) {
+    // 没有任何可用频道：清空列表并提示配置
+    breadcrumbStore.resetCrumbs()
+    loadSeq += 1
+    files.value = []
     loading.value = false
-    loadingBar.finish();
+    error.value = '还没有可用的 Telegram 频道，请点击右上角频道按钮新建或选择频道'
+    return
   }
-}
 
-// 处理获取文件列表事件
-const handleListFileItemClick = async (item: any) => {
-  try {
-    loadingStatus(true)
-    // 根据面包屑项的ID获取对应的文件列表
-    // 如果是根目录（id为空字符串），传入null
-    const parentId = item.id === '' ? null : item.id
-    await loadFilesWithoutChannel(parentId)
-  } catch (error) {
-    console.error('Failed to load files:', error)
-  } finally {
-    loadingStatus(false)
-  }
-}
-
-const refreshFileList = async () => {
-  const refreshTarget = breadcrumbStore.lastCrumbTypeDir()
-  try {
-    loadingStatus(true)
-    await loadFilesWithoutChannel(refreshTarget?.id)
-  } catch (error) {
-    console.error('Failed to load files:', error)
-  } finally {
-    loadingStatus(false)
-  }
-}
-
-const loadFiles = async (parentId: string | null = null) => {
-  loadFilesWithoutChannel(parentId)
-  loadChannels()
-}
-
-// 加载文件列表的通用方法
-const loadFilesWithoutChannel = async (parentId: string | null = null) => {
-  try {
-    // request.ts 在成功时直接返回 data 字段的数据（即 FileItem[]）
-    const files = await getFilesByParentId(parentId)
-    fileList.value = files || []
-  } catch (error) {
-    console.error('API request failed:', error)
-    fileList.value = []
-  }
-}
-
-// 加载可用的 Channel
-const loadChannels = async () => {
-  const channel = await getOneChannel()
-  channelStore.setChannel(channel.channel_id, channel.name, channel.message_id, channel.limited)
-}
-
-// 处理上传完成事件
-const handleUploadRefreshFilelist = () => {
-  // 上传完成后刷新当前文件列表
-  refreshFileList()
-}
-
-// 处理文件点击（用于预览）
-const handleFileClick = (file: FileItem) => {
-  if (!file.is_dir) {
-    // 检查是否为图片文件
-    const mimeType = file.mime_type?.toLowerCase() || ''
-    if (mimeType.startsWith('image/')) {
-      previewFileId.value = file.id
-      previewRef.value?.show()
+  if (breadcrumbStore.currentId !== folderId) {
+    if (!folderId) {
+      breadcrumbStore.resetCrumbs()
+    } else if (breadcrumbStore.crumbs.some((crumb) => crumb.id === folderId)) {
+      breadcrumbStore.navigateToId(folderId)
     } else {
-      // 对于非图片文件，可以触发下载或其他操作
-      message.info('当前仅支持图片文件预览')
+      try {
+        const chain = await fetchCrumbChain(folderId, channelId)
+        if (seq !== syncSeq) {
+          return
+        }
+        breadcrumbStore.setCrumbs(chain)
+      } catch (err) {
+        if (seq !== syncSeq) {
+          return
+        }
+        toast.error(errorMessage(err, '目录不存在或已被删除'))
+        breadcrumbStore.resetCrumbs()
+        if (folderId) {
+          void router.replace({ name: 'home' })
+        } else {
+          await loadFiles()
+        }
+        return
+      }
     }
   }
-}
 
-// 处理预览关闭
-const handlePreviewClose = () => {
-  previewFileId.value = ''
-}
-
-// 统一的文件操作处理函数
-const handleFileOperation = (operation: string, file: FileItem | null) => {
-  // 验证操作类型
-  const validOperations: OperationType[] = ['rename', 'move', 'download', 'delete', 'new-folder', 'refresh', 'upload', 'selection'];
-  if (!validOperations.includes(operation as OperationType)) {
-    console.warn('Unknown operation:', operation);
-    return;
-  }
-  if (operation === 'selection') {
-    showSelection.value = !showSelection.value
-  }
-  if (operation === 'refresh') {
-    refreshFileList();
-    return;
-  }
-
-  // 处理删除操作 - 现在只接受单个文件
-  if (operation === 'delete') {
-    if (!file) {
-      console.warn('Delete operation called without valid file');
-      return;
-    }
-    currentOperationFile.value = file;
-  } else {
-    currentOperationFile.value = file;
-  }
-  // 处理移动文件
-  if (operation === 'move') {
-    if (!file) {
-      console.warn('Move operation called without valid file');
-      return;
-    }
-    currentOperationFiles.value = Array.isArray(file) ? file : [file]
-  }
-  currentOperation.value = operation as OperationType;
-  showOperationModal.value = true;
-}
-
-const handleSelectionOperation = async (operation: string, files: FileItem[]) => {
-  // 验证操作类型
-  const validOperations: OperationType[] = ['move'];
-  if (!validOperations.includes(operation as OperationType)) {
-    console.warn('Unknown operation:', operation);
-    return;
-  }
-  if (!Array.isArray(files) || files.length === 0) {
-    message.error('请选择要移动的文件')
-  } else {
-    currentOperationFiles.value = files;
-  }
-
-  currentOperation.value = operation as OperationType;
-  showOperationModal.value = true;
-}
-
-// 处理重命名确认
-const handleRenameConfirm = async (newName: string) => {
-  if (!currentOperationFile.value) {
-    handleOperationCancel()
+  if (seq !== syncSeq) {
     return
   }
+  await loadFiles()
+}
 
+/**
+ * 用服务端频道列表校准当前频道：
+ * 本地缓存的频道仍存在则保留，否则回退到列表中的第一个频道，列表为空则清空。
+ */
+async function ensureChannel() {
   try {
-    loadingStatus(true)
-    showOperationModal.value = false
-
-    // 调用重命名API
-    const updatedFile = await renameFile(currentOperationFile.value.id, newName)
-
-    // 更新文件列表
-    const index = fileList.value.findIndex(f => f.id === currentOperationFile.value?.id)
-    if (index !== -1) {
-      fileList.value[index] = updatedFile
-    }
-
-    message.success('重命名成功')
-  } catch (error) {
-    console.error('重命名失败:', error)
-    message.error('重命名失败，请稍后重试')
-  } finally {
-    loadingStatus(false)
-    currentOperationFile.value = null
-    currentOperation.value = null
-  }
-}
-
-// 处理移动文件确认
-const handleMoveConfirm = async (newParentId: string) => {
-  if (!currentOperationFiles.value || currentOperationFiles.value.length === 0) {
-    handleOperationCancel()
-    return
-  }
-
-  // 获取当前面包屑的ID
-  const lastCrumb = breadcrumbStore.lastCrumb()
-  const currentParentId = lastCrumb?.id || null
-
-  if (currentParentId === newParentId) {
-    message.warning('不能将文件移动到相同的目录')
-    return
-  }
-  
-  try {
-    loadingStatus(true)
-    showOperationModal.value = false
-
-    // 准备文件ID数组
-    const fileIds = currentOperationFiles.value.map(file => file.id)
-
-    // 调用批量移动文件API
-    await moveFile(fileIds, newParentId)
-
-    // 重新加载当前目录的文件列表
-    await loadFilesWithoutChannel(currentParentId)
-
-    // 显示成功消息
-    const fileCount = currentOperationFiles.value.length
-    if (fileCount === 1) {
-      const firstFile = currentOperationFiles.value.length > 0 ? currentOperationFiles.value[0] : null
-      message.success(`已成功移动 "${firstFile?.name || '文件'}"`)
+    const list = (await listChannels()) ?? []
+    const current = channelStore.channel
+    const matched = current
+      ? list.find((item: ChannelItem) => item.channel_id === current.channelId)
+      : undefined
+    const target = matched ?? list[0]
+    if (target) {
+      channelStore.setChannel(
+        target.channel_id,
+        target.name || String(target.channel_id),
+        target.message_id,
+        target.limited
+      )
     } else {
-      message.success(`已成功移动 ${fileCount} 个文件`)
+      channelStore.clearChannel()
     }
-  } catch (error) {
-    console.error('移动文件失败:', error)
-    message.error('移动文件失败，请稍后重试')
+  } catch {
+    // 频道列表获取失败时沿用本地缓存的频道，不阻断首页
   } finally {
-    loadingStatus(false)
-    currentOperationFile.value = null
-    currentOperationFiles.value = []
-    currentOperation.value = null
+    lastChannelId = activeChannelId.value
+    channelReady.value = true
+    void syncFromRoute()
   }
 }
 
-// 处理新建文件夹确认
-const handleNewFolderConfirm = async (folderName: string) => {
+function onNavigate(index: number) {
+  const crumb = breadcrumbStore.crumbs[index]
+  if (!crumb || index === breadcrumbStore.crumbs.length - 1) {
+    return
+  }
+  if (crumb.id === routeFolderId.value) {
+    return
+  }
+  void router.push(folderLocation(crumb.id))
+}
+
+function onFileOpen(file: FileItem) {
+  if (file.is_dir) {
+    if (routeFolderId.value === file.id) {
+      return
+    }
+    breadcrumbStore.enterFolder(file)
+    void router.push(folderLocation(file.id))
+    return
+  }
+  previewFile.value = file
+  previewOpen.value = true
+}
+
+function onPreview(file: FileItem) {
+  previewFile.value = file
+  previewOpen.value = true
+}
+
+function onDownload(list: FileItem[]) {
+  if (list.length === 0) {
+    return
+  }
+  const first = list[0]
+  if (list.length === 1 && first && !first.is_dir) {
+    downloadFile(first)
+    toast.info(`开始下载：${first.name}`)
+    return
+  }
+  downloadTargets.value = list
+  downloadOpen.value = true
+}
+
+function onRename(file: FileItem) {
+  renameTarget.value = file
+  renameOpen.value = true
+}
+
+function onRenamed(payload: { id: string; name: string }) {
+  const target = files.value.find((file) => file.id === payload.id)
+  if (target) {
+    target.name = payload.name
+  }
+  if (target?.is_dir) {
+    breadcrumbStore.renameFolder(payload.id, payload.name)
+  }
+}
+
+function onMove(list: FileItem[]) {
+  if (list.length === 0) {
+    return
+  }
+  moveTargets.value = list
+  moveOpen.value = true
+}
+
+function onMoved() {
+  selectedIds.value = []
+  void loadFiles()
+}
+
+function onDelete(list: FileItem[]) {
+  if (list.length === 0) {
+    return
+  }
+  deleteTargets.value = list
+  deleteOpen.value = true
+}
+
+function onDeleted(ids: string[]) {
+  const removed = new Set(ids)
+  files.value = files.value.filter((file) => !removed.has(file.id))
+  selectedIds.value = selectedIds.value.filter((id) => !removed.has(id))
+  // 兜底同步一次服务端状态
+  void loadFiles()
+}
+
+function onCreated() {
+  void loadFiles()
+}
+
+function hasDraggedFiles(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return !!types && Array.from(types).includes('Files')
+}
+
+function onDragEnter(event: DragEvent) {
+  if (!hasDraggedFiles(event) || dropUploadActive.value) {
+    return
+  }
+  dragDepth += 1
+  dragActive.value = true
+}
+
+function onDragOver(event: DragEvent) {
+  if (!hasDraggedFiles(event)) {
+    return
+  }
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = dropUploadActive.value ? 'none' : 'copy'
+  }
+}
+
+function onDragLeave() {
+  if (dragDepth === 0) {
+    return
+  }
+  dragDepth -= 1
+  if (dragDepth === 0) {
+    dragActive.value = false
+  }
+}
+
+async function onDrop(event: DragEvent) {
+  dragDepth = 0
+  dragActive.value = false
+  const transfer = event.dataTransfer
+  if (!transfer) {
+    return
+  }
+  if (dropUploadActive.value) {
+    toast.warning('当前有上传任务正在进行，请等待完成或先停止')
+    return
+  }
+  const channelId = activeChannelId.value
+  if (!channelReady.value || !channelId) {
+    toast.error('请先配置并选择一个 Telegram 频道')
+    return
+  }
+
+  // 固定本次拖入的目标频道与目录，避免上传过程中切换目录导致位置错乱
+  const targetParentId = parentId.value
+  dropUploadTargetName.value = currentFolderName.value
+
+  // DataTransfer 只在事件回调同步阶段有效，collectDropEntries 会先同步取出所有条目再递归读取目录
+  const { entries, skipped } = await collectDropEntries(
+    Array.from(transfer.items ?? []),
+    Array.from(transfer.files ?? [])
+  )
+  if (skipped > 0) {
+    toast.warning(`${skipped} 个条目无法读取，已跳过`)
+  }
+  if (entries.length === 0) {
+    return
+  }
+
+  dropUploadCancel.value = false
+  dropUploadProgress.value = {
+    totalFiles: 0,
+    finishedFiles: 0,
+    failedFiles: 0,
+    percent: 0,
+    currentName: '',
+  }
+  dropUploadActive.value = true
+
+  let result: DropUploadResult
   try {
-    loadingStatus(true)
-    showOperationModal.value = false
-
-    // 获取当前父目录ID
-    const lastCrumb = breadcrumbStore.lastCrumbTypeDir()
-    const parentId = lastCrumb?.id || null
-
-    // 调用创建文件夹API
-    const newFolder = await createFile(folderName, parentId)
-
-    // 将新文件夹添加到文件列表，按目录在前、文件在后的顺序，且按名称排序
-    fileList.value.push(newFolder)
-
-    // 重新排序文件列表：目录在前，文件在后，各自按名称排序（与数据库 ORDER BY is_dir DESC, name ASC 保持一致）
-    fileList.value.sort((a, b) => {
-      // 如果一个是目录一个是文件，目录排在前面
-      if (a.is_dir && !b.is_dir) {
-        return -1
-      }
-      if (!a.is_dir && b.is_dir) {
-        return 1
-      }
-      // 如果都是目录或都是文件，按名称排序（使用en locale匹配数据库行为）
-      return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    result = await runDropUpload({
+      entries,
+      channelId,
+      parentId: targetParentId,
+      shouldCancel: () => dropUploadCancel.value,
+      onProgress: (progress) => {
+        dropUploadProgress.value = progress
+      },
     })
-
-    message.success('新建文件夹成功')
   } catch (error) {
-    console.error('新建文件夹失败:', error)
-    message.error('新建文件夹失败，请稍后重试')
+    toast.error(errorMessage(error, '上传失败'))
+    return
   } finally {
-    loadingStatus(false)
-    currentOperationFile.value = null
-    currentOperation.value = null
+    dropUploadActive.value = false
+  }
+
+  if (result.skippedEmpty > 0) {
+    toast.warning(`已忽略 ${result.skippedEmpty} 个空文件`)
+  }
+  if (result.failed > 0) {
+    const firstError = result.errors[0]
+    toast.error(`${result.failed} 个文件上传失败${firstError ? `：${firstError}` : ''}`)
+  }
+  if (result.succeeded > 0) {
+    toast.success(
+      result.canceled
+        ? `已停止上传，已完成 ${result.succeeded} 个文件`
+        : `已上传 ${result.succeeded} 个文件`
+    )
+  } else if (result.canceled) {
+    toast.info('已停止上传')
+  }
+
+  // 仍停留在拖入时的频道和目录时刷新列表（可能已创建新文件夹 / 上传了新文件）
+  if (targetParentId === parentId.value && channelId === activeChannelId.value) {
+    void loadFiles()
   }
 }
 
-// 处理删除确认
-const handleDeleteConfirm = async (deleteFromTelegram: boolean) => {
-  if (!currentOperationFile.value) {
-    handleOperationCancel()
+/** 阻止在页面其他区域误放文件时浏览器直接打开该文件 */
+function preventWindowFileDrop(event: DragEvent) {
+  if (hasDraggedFiles(event)) {
+    event.preventDefault()
+  }
+}
+
+watch(
+  routeFolderId,
+  () => {
+    void syncFromRoute()
+  },
+  { immediate: true }
+)
+
+/** 切换频道：重置面包屑并回到该频道的根目录，再加载新频道的文件 */
+watch(activeChannelId, (channelId) => {
+  if (!channelReady.value || channelId === lastChannelId) {
     return
   }
-
-  try {
-    loadingStatus(true)
-    showOperationModal.value = false
-
-    const fileToDelete = currentOperationFile.value
-
-    // 删除文件或文件夹
-    const recursive = fileToDelete.is_dir
-    await deleteFile(fileToDelete.id, deleteFromTelegram, recursive)
-
-    message.success('删除文件成功')
-
-    // 重新加载当前目录的文件列表
-    const lastCrumb = breadcrumbStore.lastCrumbTypeDir()
-    const currentParentId = lastCrumb?.id || null
-    await loadFilesWithoutChannel(currentParentId)
-
-  } catch (error) {
-    console.error('删除文件失败:', error)
-    message.error('删除文件失败，请稍后重试')
-  } finally {
-    loadingStatus(false)
-    currentOperationFile.value = null
-    currentOperation.value = null
-    // 重置进度
-    deleteProgress.value = 0
-    totalChunks.value = 0
-    processedChunks.value = 0
+  lastChannelId = channelId
+  selectedIds.value = []
+  breadcrumbStore.resetCrumbs()
+  if (routeFolderId.value) {
+    void router.replace({ name: 'home' })
+    return
   }
-}
+  void syncFromRoute()
+})
 
-// 处理操作取消
-const handleOperationCancel = () => {
-  showOperationModal.value = false
-  currentOperationFile.value = null
-  currentOperation.value = null
-  // 重置进度
-  deleteProgress.value = 0
-  totalChunks.value = 0
-  processedChunks.value = 0
-}
+onMounted(() => {
+  window.addEventListener('dragover', preventWindowFileDrop)
+  window.addEventListener('drop', preventWindowFileDrop)
+  void ensureChannel()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('dragover', preventWindowFileDrop)
+  window.removeEventListener('drop', preventWindowFileDrop)
+})
+
 </script>
-
-<style scoped>
-.layout {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.content-container {
-  flex: 1;
-  width: 100%;
-  min-width: 800px;
-  max-width: 50%;
-  margin: 0 auto;
-  padding: 0 16px;
-}
-
-.component-gap {
-  margin-bottom: 1rem;
-}
-
-/* 平板设备优化 */
-@media (max-width: 768px) {
-  .content-container {
-    min-width: auto;
-    max-width: 80%;
-    padding: 0 12px;
-  }
-
-  .component-gap {
-    margin-bottom: 0.875rem;
-  }
-}
-
-/* 手机设备优化 */
-@media (max-width: 480px) {
-  .content-container {
-    min-width: auto;
-    max-width: 100%;
-    padding: 0;
-  }
-
-  .component-gap {
-    margin-bottom: 0.75rem;
-  }
-}
-
-/* 超小屏幕优化 */
-@media (max-width: 375px) {
-  .content-container {
-    padding: 0;
-  }
-
-  .component-gap {
-    margin-bottom: 0.625rem;
-  }
-}
-</style>

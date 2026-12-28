@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/irorikon/cloudgram-go/config"
@@ -15,85 +16,137 @@ type FileService struct{}
 
 var FileApp = new(FileService)
 
-func (f *FileService) GetFileList(parentID *uuid.UUID) ([]*model.File, error) {
-	var files []*model.File
-	query := config.DB
+// nameOrderCache 缓存当前数据库可用的中文排序表达式，避免每次列目录都探测一遍
+var nameOrderCache struct {
+	sync.RWMutex
+	dialector string
+	order     string
+}
 
-	// 处理父ID为nil的情况（根目录）
-	if parentID == nil {
-		query = query.Where("parent_id IS NULL")
-	} else {
-		query = query.Where("parent_id = ?", parentID)
+// currentDialector 返回当前数据库驱动名称，未初始化时返回空字符串
+func currentDialector() string {
+	if config.DB == nil || config.DB.Dialector == nil {
+		return ""
+	}
+	return config.DB.Dialector.Name()
+}
+
+// nameOrderCandidates 返回当前数据库可用的排序表达式候选。
+// PostgreSQL 支持 convert_to，可按 GBK/UTF8 编码排序得到拼音顺序；
+// SQLite/MySQL 等不支持 convert_to，直接按普通字符串排序，避免每次查询都先报错再回退。
+func nameOrderCandidates() []string {
+	if currentDialector() == "postgres" {
+		return []string{"convert_to(name, 'GBK') ASC", "convert_to(name, 'UTF8') ASC", "name ASC"}
+	}
+	return []string{"name ASC"}
+}
+
+// cachedNameOrder 读取缓存的排序表达式，驱动变化（如测试中切换数据库）时视为未命中
+func cachedNameOrder(dialector string) string {
+	nameOrderCache.RLock()
+	defer nameOrderCache.RUnlock()
+	if nameOrderCache.dialector != dialector {
+		return ""
+	}
+	return nameOrderCache.order
+}
+
+// cacheNameOrder 记录排序表达式，order 为空表示缓存失效
+func cacheNameOrder(dialector, order string) {
+	nameOrderCache.Lock()
+	nameOrderCache.dialector = dialector
+	nameOrderCache.order = order
+	nameOrderCache.Unlock()
+}
+
+// isConvertToError 判断错误是否来自数据库不支持 convert_to 排序表达式
+func isConvertToError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "GBK") || strings.Contains(msg, "UTF8") || strings.Contains(msg, "convert_to")
+}
+
+// listFiles 查询指定频道、指定目录下的文件列表
+// onlyDirs 为 true 时只返回文件夹；排序时文件夹优先，名称按拼音(GBK)顺序
+func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs bool) ([]*model.File, error) {
+	if channelID == 0 {
+		return nil, errors.New("channel_id is required")
 	}
 
-	// 方案1a: 使用中文拼音排序（需要数据库支持）
-	// 在 PostgreSQL 中，可以指定 COLLATE
-	// query = query.Order("is_dir DESC").
-	// 	Order("name COLLATE \"zh_CN\".\"C\" ASC")
+	// 非根目录时校验父目录归属，避免跨频道读取
+	if parentID != nil {
+		parent, err := f.GetFileInfo(*parentID)
+		if err != nil {
+			return nil, errors.New("parent directory not found")
+		}
+		if !parent.IsDir {
+			return nil, errors.New("parent is not a directory")
+		}
+		if parent.ChannelID != channelID {
+			return nil, errors.New("parent directory does not belong to this channel")
+		}
+	}
 
-	// 或者方案1b: 如果数据库不支持 zh_CN 排序规则，可以使用其他方法
-	// 尝试使用GBK排序
-	gbkQuery := query.Session(&gorm.Session{})
-	gbkQuery = gbkQuery.Order("is_dir DESC").
-		Order("convert_to(name, 'GBK') ASC")
-
-	err := gbkQuery.Find(&files).Error
-
-	// 如果GBK转换失败，使用默认排序
-	if err != nil && strings.Contains(err.Error(), "has no equivalent in encoding \"GBK\"") {
-		// 重新构建查询
-		query = config.DB
-
+	build := func(order string) *gorm.DB {
+		query := config.DB.Model(&model.File{}).Where("channel_id = ?", channelID)
+		if onlyDirs {
+			query = query.Where("is_dir = ?", true)
+		}
 		if parentID == nil {
 			query = query.Where("parent_id IS NULL")
 		} else {
 			query = query.Where("parent_id = ?", parentID)
 		}
+		if !onlyDirs {
+			query = query.Order("is_dir DESC")
+		}
+		return query.Order(order)
+	}
 
-		// 使用不依赖GBK的排序
-		query = query.Order("is_dir DESC").
-			Order("convert_to(name, 'UTF8') ASC")
+	var files []*model.File
+	var err error
+	dialector := currentDialector()
 
-		err = query.Find(&files).Error
+	// 优先使用缓存的排序表达式，命中时只执行一次查询
+	if order := cachedNameOrder(dialector); order != "" {
+		files = nil
+		err = build(order).Find(&files).Error
+		if err == nil {
+			return files, nil
+		}
+		if !isConvertToError(err) {
+			return files, err
+		}
+		// 缓存的表达式失效（例如数据库更换），清空缓存后重新探测
+		cacheNameOrder(dialector, "")
+	}
+
+	// 依次尝试 GBK 拼音排序、UTF8 排序，数据库不支持 convert_to 时退回普通排序，
+	// 探测成功后缓存结果，后续查询不再产生失败的 SQL
+	for _, order := range nameOrderCandidates() {
+		files = nil
+		err = build(order).Find(&files).Error
+		if err == nil {
+			cacheNameOrder(dialector, order)
+			break
+		}
+		if !isConvertToError(err) {
+			break
+		}
 	}
 	return files, err
 }
 
-// GetFoldersByParentId 根据父目录ID获取文件夹列表
-func (f *FileService) GetFoldersByParentId(parentID *uuid.UUID) ([]*model.File, error) {
-	var folders []*model.File
-	query := config.DB.Where("is_dir = ?", true)
+// GetFileList 获取指定频道目录下的文件列表（文件夹优先）
+func (f *FileService) GetFileList(channelID int64, parentID *uuid.UUID) ([]*model.File, error) {
+	return f.listFiles(channelID, parentID, false)
+}
 
-	// 处理父ID为nil的情况（根目录）
-	if parentID == nil {
-		query = query.Where("parent_id IS NULL")
-	} else {
-		query = query.Where("parent_id = ?", parentID)
-	}
-
-	// 尝试使用GBK排序
-	gbkQuery := query.Session(&gorm.Session{})
-	gbkQuery = gbkQuery.Order("convert_to(name, 'GBK') ASC")
-
-	err := gbkQuery.Find(&folders).Error
-
-	// 如果GBK转换失败，使用默认排序
-	if err != nil && strings.Contains(err.Error(), "has no equivalent in encoding \"GBK\"") {
-		// 重新构建查询
-		query = config.DB
-
-		if parentID == nil {
-			query = query.Where("parent_id IS NULL")
-		} else {
-			query = query.Where("parent_id = ?", parentID)
-		}
-
-		// 使用不依赖GBK的排序
-		query = query.Order("convert_to(name, 'UTF8') ASC")
-
-		err = query.Find(&folders).Error
-	}
-	return folders, err
+// GetFoldersByParentId 根据父目录ID获取指定频道下的文件夹列表
+func (f *FileService) GetFoldersByParentId(channelID int64, parentID *uuid.UUID) ([]*model.File, error) {
+	return f.listFiles(channelID, parentID, true)
 }
 
 // GetFileInfo 根据ID获取文件信息
@@ -160,10 +213,10 @@ func (f *FileService) GetFileDetailedRecursively(id uuid.UUID) ([]*model.File, e
 	return files, err
 }
 
-// GetFileInfoByName 根据文件名和父目录查询文件
-func (f *FileService) GetFileInfoByName(name string, parentID *uuid.UUID) (*model.File, error) {
+// GetFileInfoByName 根据文件名、所属频道和父目录查询文件
+func (f *FileService) GetFileInfoByName(channelID int64, name string, parentID *uuid.UUID) (*model.File, error) {
 	var file model.File
-	query := config.DB.Where("name = ?", name)
+	query := config.DB.Where("name = ? AND channel_id = ?", name, channelID)
 
 	// 处理父ID为nil的情况
 	if parentID == nil {
@@ -179,14 +232,14 @@ func (f *FileService) GetFileInfoByName(name string, parentID *uuid.UUID) (*mode
 	return &file, err
 }
 
-// GetFilesInfoByName 根据文件名和父目录查询文件
-func (f *FileService) GetFilesInfoByName(names []string, parentID *uuid.UUID) ([]model.File, error) {
+// GetFilesInfoByName 根据文件名、所属频道和父目录查询文件
+func (f *FileService) GetFilesInfoByName(channelID int64, names []string, parentID *uuid.UUID) ([]model.File, error) {
 	if len(names) == 0 {
 		return []model.File{}, nil
 	}
 
 	var files []model.File
-	query := config.DB.Where("name IN ?", names)
+	query := config.DB.Where("name IN ? AND channel_id = ?", names, channelID)
 
 	if parentID == nil {
 		query = query.Where("parent_id IS NULL")
@@ -201,15 +254,40 @@ func (f *FileService) GetFilesInfoByName(names []string, parentID *uuid.UUID) ([
 	return files, nil
 }
 
-// AddFileInfo 添加文件
-func (f *FileService) AddFileInfo(name, mimeType string, parentID *uuid.UUID, isDir bool, size int64) (*model.File, error) {
+// AddFileInfo 在指定频道下添加文件或目录
+// 会校验频道存在、父目录存在且属于同一频道，并检查同级重名
+func (f *FileService) AddFileInfo(channelID int64, name, mimeType string, parentID *uuid.UUID, isDir bool, size int64) (*model.File, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("invalid file name")
 	}
+	if channelID == 0 {
+		return nil, errors.New("channel_id is required")
+	}
+
+	var channelCount int64
+	if err := config.DB.Model(&model.Channel{}).Where("channel_id = ?", channelID).Count(&channelCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to check channel: %w", err)
+	}
+	if channelCount == 0 {
+		return nil, errors.New("channel not found")
+	}
+
+	if parentID != nil {
+		parent, err := f.GetFileInfo(*parentID)
+		if err != nil {
+			return nil, errors.New("parent directory not found")
+		}
+		if !parent.IsDir {
+			return nil, errors.New("parent is not a directory")
+		}
+		if parent.ChannelID != channelID {
+			return nil, errors.New("parent directory does not belong to this channel")
+		}
+	}
 
 	// 检查文件是否已存在
-	existing, err := f.GetFileInfoByName(name, parentID)
+	existing, err := f.GetFileInfoByName(channelID, name, parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -219,12 +297,13 @@ func (f *FileService) AddFileInfo(name, mimeType string, parentID *uuid.UUID, is
 
 	// 创建新文件
 	file := &model.File{
-		ID:       uuid.New(),
-		Name:     name,
-		ParentID: parentID,
-		IsDir:    isDir,
-		Size:     size,
-		MimeType: mimeType,
+		ID:        uuid.New(),
+		Name:      name,
+		ParentID:  parentID,
+		ChannelID: channelID,
+		IsDir:     isDir,
+		Size:      size,
+		MimeType:  mimeType,
 	}
 	err = config.DB.Create(file).Error
 	return file, err
@@ -252,8 +331,13 @@ func (f *FileService) renameFile(fileID uuid.UUID, newName string) (*model.File,
 		return nil, fmt.Errorf("file not found: %s", fileID.String())
 	}
 
+	// 名称未变化时直接返回，避免误报重名
+	if newName == file.Name {
+		return file, nil
+	}
+
 	// 检查目标位置是否已存在同名文件
-	if exists, _ := f.GetFileInfoByName(newName, file.ParentID); exists != nil {
+	if exists, _ := f.GetFileInfoByName(file.ChannelID, newName, file.ParentID); exists != nil && exists.ID != file.ID {
 		return nil, errors.New("file name already exists")
 	}
 
@@ -286,6 +370,14 @@ func (f *FileService) moveFile(fileID uuid.UUID, fileIDs uuid.UUIDs, newParentID
 		return nil, errors.New("files not found")
 	}
 
+	// 只允许在同一频道内移动
+	channelID := files[0].ChannelID
+	for _, file := range files {
+		if file.ChannelID != channelID {
+			return nil, errors.New("cannot move files across channels")
+		}
+	}
+
 	// 检查目标目录是否存在（如果不为nil）
 	if newParentID != nil {
 		parentFiles, err := f.GetFilesInfo([]uuid.UUID{*newParentID})
@@ -294,6 +386,9 @@ func (f *FileService) moveFile(fileID uuid.UUID, fileIDs uuid.UUIDs, newParentID
 		}
 		if !parentFiles[0].IsDir {
 			return nil, errors.New("target is not a directory")
+		}
+		if parentFiles[0].ChannelID != channelID {
+			return nil, errors.New("target directory does not belong to the same channel")
 		}
 	}
 
@@ -308,7 +403,7 @@ func (f *FileService) moveFile(fileID uuid.UUID, fileIDs uuid.UUIDs, newParentID
 	for _, file := range files {
 		if file.IsDir && newParentID != nil {
 			// 检查 newParentID 是否是 fileID 的子孙
-			isDescendant, err := f.isDescendant(fileID, *newParentID)
+			isDescendant, err := f.isDescendant(file.ID, *newParentID)
 			if err != nil {
 				return nil, fmt.Errorf("failed to check directory hierarchy: %v", err)
 			}
@@ -324,7 +419,7 @@ func (f *FileService) moveFile(fileID uuid.UUID, fileIDs uuid.UUIDs, newParentID
 		fileNames = append(fileNames, file.Name)
 	}
 
-	existingFiles, err := f.GetFilesInfoByName(fileNames, newParentID)
+	existingFiles, err := f.GetFilesInfoByName(channelID, fileNames, newParentID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check duplicate names: %w", err)
 	}

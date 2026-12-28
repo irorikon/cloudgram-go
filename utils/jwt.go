@@ -72,8 +72,12 @@ func (j *JWT) ParseToken(tokenString string) (*systemReq.CustomClaims, error) {
 	})
 
 	if err != nil {
-		// 记录详细的错误信息
-		logger.SysErrorF("解析token失败: %v", err)
+		// token 过期是正常的登录态失效，用普通日志输出，避免淹没在错误日志中
+		if errors.Is(err, jwt.ErrTokenExpired) {
+			logger.SysLogF("解析token失败: %v", err)
+		} else {
+			logger.SysErrorF("解析token失败: %v", err)
+		}
 
 		if errors.Is(err, jwt.ErrTokenExpired) {
 			return nil, ErrTokenExpired

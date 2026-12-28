@@ -39,9 +39,38 @@ func (cs *ChannelService) CreateTGChannel(channelId int64, channelName string) (
 	return channel, err
 }
 
+// GetChannelByID 根据频道ID查询频道，不存在时返回 nil, nil
+func (cs *ChannelService) GetChannelByID(channelId int64) (*model.Channel, error) {
+	var channel model.Channel
+	err := config.DB.Where("channel_id = ?", channelId).First(&channel).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &channel, nil
+}
+
 // DeleteTGChannel 删除Telegram频道
+// 频道下仍有文件时拒绝删除，避免文件记录变成无主数据
 func (cs *ChannelService) DeleteTGChannel(channelId int64) error {
-	return config.DB.Where("channel_id = ?", channelId).Delete(&model.Channel{}).Error
+	var fileCount int64
+	if err := config.DB.Model(&model.File{}).Where("channel_id = ?", channelId).Count(&fileCount).Error; err != nil {
+		return err
+	}
+	if fileCount > 0 {
+		return errors.New("该频道下仍有文件，请先清空文件后再删除频道")
+	}
+
+	result := config.DB.Where("channel_id = ?", channelId).Delete(&model.Channel{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("channel not found")
+	}
+	return nil
 }
 
 // UpdateTGChannelMessageId 更新频道消息ID

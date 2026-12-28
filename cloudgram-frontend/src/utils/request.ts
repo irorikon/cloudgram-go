@@ -1,285 +1,158 @@
-// src/utils/request.ts
-import axios from 'axios';
-import type {
-  AxiosRequestConfig,
-  AxiosResponse,
-  AxiosError,
-  InternalAxiosRequestConfig,
-  AxiosRequestHeaders
-} from 'axios';
-import { useUserStoreWithOut } from '@/store/user';
-import { useBreadcrumbStoreWithOut } from '@/store/breadcrumb';
-import router from '@/router';
+import axios, { AxiosError } from 'axios'
+import type { AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
+import router from '@/router'
+import { useUserStore } from '@/store/user'
+import { toast } from '@/utils/toast'
 
-// 定义请求配置接口
-interface RequestConfig extends AxiosRequestConfig {
-  /** 是否为 FormData 类型请求 */
-  isFormData?: boolean;
-  /** 是否跳过认证 */
-  skipAuth?: boolean;
-  /** 自定义方法别名，与 Axios 的 method 一致 */
-  method?: string;
+/** 后端统一响应结构 */
+export interface ApiResponse<T = unknown> {
+  code: number
+  message: string
+  data: T
 }
 
-// Token 获取器类型
-type TokenGetter = () => string | undefined;
-
-// 自定义请求错误类
 export class RequestError extends Error {
-  public code: number;
+  code: number
 
-  constructor(
-    code: number,
-    message: string
-  ) {
-    super(message);
-    this.code = code;
-    this.name = 'RequestError';
+  constructor(code: number, message: string) {
+    super(message)
+    this.name = 'RequestError'
+    this.code = code
   }
 }
 
-// 创建 axios 实例
+export interface RequestConfig extends AxiosRequestConfig {
+  /** 跳过 Authorization 头（登录等公开接口） */
+  skipAuth?: boolean
+}
+
+const SKIP_AUTH_HEADER = 'X-Skip-Auth'
+
+export const API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '')
+
 const axiosInstance = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '',
-  timeout: 10000,
+  baseURL: API_BASE_URL,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
   },
-});
+})
 
-// 请求拦截器
 axiosInstance.interceptors.request.use(
-  async (config: InternalAxiosRequestConfig) => {
-    const originalConfig = config as InternalAxiosRequestConfig & RequestConfig;
-
-    console.debug('请求拦截器 - 原始配置:', {
-      url: originalConfig.url,
-      isFormData: originalConfig.isFormData,
-      dataType: originalConfig.data?.constructor?.name,
-      dataIsFormData: originalConfig.data instanceof FormData,
-      headers: originalConfig.headers
-    });
-
-    // 处理 URL 和 params
-    if (originalConfig.params && Object.keys(originalConfig.params).length > 0) {
-      const url = new URL(originalConfig.url || '', window.location.origin);
-      Object.keys(originalConfig.params).forEach(key => {
-        const val = originalConfig.params![key];
-        if (val !== undefined && val !== null) {
-          url.searchParams.append(key, String(val));
-        }
-      });
-      config.url = url.toString().replace(window.location.origin, '');
+  (config: InternalAxiosRequestConfig) => {
+    // 通过临时请求头传递 skipAuth 标记（axios 会丢弃自定义配置字段）
+    if (config.headers.get(SKIP_AUTH_HEADER)) {
+      config.headers.delete(SKIP_AUTH_HEADER)
+      return config
     }
 
-    // 处理认证令牌
-    if (!originalConfig.skipAuth) {
-      try {
-        const userStore = useUserStoreWithOut();
-        const token = userStore.getToken;
-        if (token) {
-          if (!config.headers) {
-            config.headers = {} as AxiosRequestHeaders;
-          }
-          (config.headers as AxiosRequestHeaders).Authorization = `Bearer ${token}`;
-        }
-      } catch {
-        // 忽略获取 token 失败
-      }
+    const token = useUserStore().token
+    if (token) {
+      config.headers.set('Authorization', `Bearer ${token}`)
     }
 
-    // 处理 FormData - 增强判断逻辑
-    const isFormData = originalConfig.isFormData || originalConfig.data instanceof FormData;
-
-    if (isFormData) {
-      console.debug('检测到 FormData 请求，将删除 Content-Type 头');
-
-      // 确保 data 是 FormData
-      if (originalConfig.data && !(originalConfig.data instanceof FormData)) {
-        const formData = new FormData();
-        Object.keys(originalConfig.data).forEach(key => {
-          formData.append(key, originalConfig.data[key]);
-        });
-        config.data = formData;
-      }
-
-      // 删除 Content-Type 头
-      if (config.headers) {
-        delete (config.headers as Record<string, any>)['Content-Type'];
-      }
-    } else {
-      console.debug('非 FormData 请求，Content-Type 保持不变');
+    // FormData 由浏览器自动生成 boundary，必须移除 Content-Type
+    if (config.data instanceof FormData) {
+      config.headers.delete('Content-Type')
     }
 
-    return config;
+    return config
   },
-  (error: AxiosError) => {
-    return Promise.reject(error);
-  }
-);
+  (error: AxiosError) => Promise.reject(error)
+)
 
-// 响应拦截器
+function handleUnauthorized() {
+  const userStore = useUserStore()
+  userStore.clearUser()
+  const current = router.currentRoute.value
+  if (current.name === 'login') {
+    return
+  }
+  toast.warning('登录已过期，请重新登录')
+  router.replace({
+    name: 'login',
+    query: current.fullPath !== '/' ? { redirect: current.fullPath } : undefined,
+  })
+}
+
 axiosInstance.interceptors.response.use(
   (response: AxiosResponse) => {
-    const { data: result, status } = response;
+    const { data: result, config } = response
 
-    // HTTP 状态码错误
-    if (status < 200 || status >= 300) {
-      if (status === 401) {
-        handleAuthError();
-        throw new RequestError(401, '登录已过期，请重新登录');
-      }
-      throw new RequestError(status, `HTTP Error: ${status}`);
+    // 二进制 / 文本响应直接返回原始数据
+    const responseType = config.responseType
+    if (responseType === 'blob' || responseType === 'text' || responseType === 'arraybuffer') {
+      return result as unknown as AxiosResponse
     }
 
-    // 处理业务码逻辑
-    if (result.code !== undefined) {
-      if (result.code !== 0) {
-        if (result.code === 401) {
-          handleAuthError();
-          throw new RequestError(401, result.message || '登录已过期');
+    // 统一业务结构 { code, message, data }
+    if (result && typeof result === 'object' && 'code' in result) {
+      const payload = result as ApiResponse
+      if (payload.code !== 0) {
+        if (payload.code === 401) {
+          handleUnauthorized()
         }
-        throw new RequestError(result.code, result.message || '请求失败');
+        return Promise.reject(new RequestError(payload.code, payload.message || '请求失败'))
       }
+      return (payload.data !== undefined ? payload.data : payload) as unknown as AxiosResponse
     }
 
-    // 智能返回：有 data 字段返回 data，否则返回整个响应
-    response.data = result.data !== undefined ? result.data : result;
-    return response;
+    return result as unknown as AxiosResponse
   },
-  (error: AxiosError) => {
+  (error: AxiosError<{ message?: string }>) => {
     if (axios.isCancel(error)) {
-      throw new RequestError(504, '请求超时');
+      return Promise.reject(new RequestError(-2, '请求已取消'))
     }
 
-    if (error.response) {
-      const { status, data } = error.response;
-      const responseData = data as any;
+    const status = error.response?.status ?? -1
+    if (status === 401) {
+      handleUnauthorized()
+      return Promise.reject(
+        new RequestError(401, error.response?.data?.message || '登录已过期，请重新登录')
+      )
+    }
 
-      if (status === 401) {
-        handleAuthError();
-        throw new RequestError(401, responseData?.message || '登录已过期');
+    let message = error.response?.data?.message
+    if (!message) {
+      if (error.code === 'ECONNABORTED') {
+        message = '请求超时，请稍后重试'
+      } else if (!error.response) {
+        message = '网络异常，请检查网络连接'
+      } else {
+        message = error.message || `请求失败（${status}）`
       }
-
-      if (responseData?.code !== undefined && responseData.code !== 0) {
-        throw new RequestError(responseData.code, responseData.message || '请求失败');
-      }
-
-      throw new RequestError(status, responseData?.message || `HTTP Error: ${status}`);
-    } else if (error.request) {
-      throw new RequestError(500, '网络错误，请检查网络连接');
-    } else {
-      throw new RequestError(500, error.message || '请求配置错误');
     }
+    return Promise.reject(new RequestError(status, message))
   }
-);
+)
 
-const handleAuthError = () => {
-  try {
-    const userStore = useUserStoreWithOut();
-    const breadcrumbStore = useBreadcrumbStoreWithOut();
-    userStore.clearUser();
-    breadcrumbStore.resetCrumbs(); // 重置面包屑导航
-    router.replace('/login');
-  } catch (e) {
-    console.warn('Failed to clear user store');
-  }
-};
+function send<T>(config: RequestConfig): Promise<T> {
+  const { skipAuth, ...rest } = config
+  const finalConfig: AxiosRequestConfig = skipAuth
+    ? { ...rest, headers: { ...rest.headers, [SKIP_AUTH_HEADER]: '1' } }
+    : rest
+  return axiosInstance.request(finalConfig) as unknown as Promise<T>
+}
 
-// 创建请求
-const createRequest = async <T = any>(
-  config: RequestConfig,
-  getToken?: TokenGetter
-): Promise<T> => {
-  console.debug('createRequest 接收配置:', {
-    url: config.url,
-    isFormData: config.isFormData,
-    dataType: config.data?.constructor?.name,
-    responseType: config.responseType
-  });
-
-  const axiosConfig: RequestConfig = {
-    url: config.url,
-    method: config.method?.toUpperCase() || 'GET',
-    headers: config.headers,
-    params: config.params,
-    data: config.data,
-    timeout: config.timeout,
-    isFormData: config.isFormData,
-    skipAuth: config.skipAuth,
-    responseType: config.responseType || 'json',
-  };
-
-  // 处理 FormData
-  if (config.isFormData) {
-    console.debug('createRequest 中检测到 isFormData=true');
-    if (config.data instanceof FormData) {
-      axiosConfig.data = config.data;
-    } else if (config.data && typeof config.data === 'object') {
-      const formData = new FormData();
-      Object.keys(config.data).forEach(key => {
-        formData.append(key, config.data[key]);
-      });
-      axiosConfig.data = formData;
-    }
-  }
-
-  // 如果传入了自定义的 token 获取器
-  if (getToken) {
-    const token = getToken();
-    if (token && !config.skipAuth) {
-      axiosConfig.headers = {
-        ...(axiosConfig.headers || {}),
-        Authorization: `Bearer ${token}`,
-      };
-    }
-  }
-
-  console.debug('最终 axios 配置:', {
-    url: axiosConfig.url,
-    headers: axiosConfig.headers,
-    dataType: axiosConfig.data?.constructor?.name
-  });
-
-  try {
-    const response = await axiosInstance.request<T>(axiosConfig);
-    return response.data;
-  } catch (error: unknown) {
-    if (error instanceof RequestError) {
-      throw error;
-    }
-    throw new RequestError(500, error instanceof Error ? error.message : '未知错误');
-  }
-};
-
-// 保持原有 API 接口
 export const request = {
-  get<T = any>(url: string, params?: Record<string, any>, options?: Partial<RequestConfig>) {
-    return createRequest<T>({ url, params, method: 'GET', ...options });
+  get<T = unknown>(url: string, config: RequestConfig = {}) {
+    return send<T>({ ...config, url, method: 'GET' })
   },
-  post<T = any>(url: string, data?: any, options?: Partial<RequestConfig>) {
-    return createRequest<T>({ url, data, method: 'POST', ...options });
+  post<T = unknown>(url: string, data?: unknown, config: RequestConfig = {}) {
+    return send<T>({ ...config, url, method: 'POST', data })
   },
-  put<T = any>(url: string, data?: any, options?: Partial<RequestConfig>) {
-    return createRequest<T>({ url, data, method: 'PUT', ...options });
+  put<T = unknown>(url: string, data?: unknown, config: RequestConfig = {}) {
+    return send<T>({ ...config, url, method: 'PUT', data })
   },
-  delete<T = any>(url: string, params?: Record<string, any>, options?: Partial<RequestConfig>) {
-    return createRequest<T>({ url, params, method: 'DELETE', ...options });
-  },
-  patch<T = any>(url: string, data?: any, options?: Partial<RequestConfig>) {
-    return createRequest<T>({ url, data, method: 'PATCH', ...options });
-  },
-  upload<T = any>(url: string, formData: FormData, options?: Partial<RequestConfig>) {
-    return createRequest<T>({
+  upload<T = unknown>(url: string, formData: FormData, config: RequestConfig = {}) {
+    return send<T>({
+      timeout: 30 * 60 * 1000,
+      ...config,
       url,
-      data: formData,
       method: 'POST',
-      isFormData: true,
-      ...options
-    });
+      data: formData,
+    })
   },
-  // 额外提供 axios 实例，方便需要更精细控制的场景
-  get axiosInstance() {
-    return axiosInstance;
-  }
-};
+}
+
+export default request
