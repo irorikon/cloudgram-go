@@ -204,7 +204,7 @@
       <div
         v-if="menu"
         ref="menuEl"
-        class="fixed z-[70] w-44 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-container)] p-1 shadow-2xl shadow-black/60"
+        class="fixed z-[70] w-max min-w-[8.5rem] max-w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-container)] p-1 shadow-2xl shadow-black/60"
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
         @contextmenu.prevent
       >

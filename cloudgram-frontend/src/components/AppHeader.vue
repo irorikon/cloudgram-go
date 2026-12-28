@@ -46,7 +46,7 @@
 
         <div
           v-if="switcherOpen"
-          class="absolute right-0 z-40 mt-1.5 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] shadow-xl shadow-black/50"
+          class="absolute right-0 z-40 mt-1.5 w-max min-w-[16rem] max-w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface)] shadow-xl shadow-black/50"
         >
           <div
             class="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2 text-[10px] text-[var(--text-muted)]"
