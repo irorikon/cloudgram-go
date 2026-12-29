@@ -4,11 +4,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"github.com/irorikon/cloudgram-go/cache"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model"
 )
@@ -45,10 +47,48 @@ type AccountService struct{}
 // AccountApp 账户服务单例（无状态，可直接复用）
 var AccountApp = new(AccountService)
 
-// GetAccount 获取唯一的账户记录，尚未创建时返回 nil, nil
+// cachedAccount 缓存中保存的账户记录。
+// model.Account 的主键、密码哈希、凭据版本都标记了 json:"-"，直接按 JSON 缓存会丢失鉴权所需字段，
+// 因此缓存使用独立的字段集合，读取时再还原为 model.Account
+type cachedAccount struct {
+	ID           uint      `json:"id"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"password_hash"`
+	TokenVersion int       `json:"token_version"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func toCachedAccount(account *model.Account) cachedAccount {
+	return cachedAccount{
+		ID:           account.ID,
+		Username:     account.Username,
+		PasswordHash: account.PasswordHash,
+		TokenVersion: account.TokenVersion,
+		CreatedAt:    account.CreatedAt,
+		UpdatedAt:    account.UpdatedAt,
+	}
+}
+
+func (ca cachedAccount) toModel() *model.Account {
+	return &model.Account{
+		BaseModel:    model.BaseModel{CreatedAt: ca.CreatedAt, UpdatedAt: ca.UpdatedAt},
+		ID:           ca.ID,
+		Username:     ca.Username,
+		PasswordHash: ca.PasswordHash,
+		TokenVersion: ca.TokenVersion,
+	}
+}
+
+// GetAccount 获取唯一的账户记录，尚未创建时返回 nil, nil。
+// 每个需要鉴权的请求都会校验凭据版本，启用 Redis 时缓存账户记录，账户创建/修改时失效
 func (as *AccountService) GetAccount() (*model.Account, error) {
 	if config.DB == nil {
 		return nil, errors.New("database is not initialized")
+	}
+	key := cache.AccountKey()
+	if cached, ok := cache.Get[cachedAccount](key); ok && cached.ID != 0 {
+		return cached.toModel(), nil
 	}
 	var account model.Account
 	err := config.DB.Order("id ASC").First(&account).Error
@@ -58,6 +98,7 @@ func (as *AccountService) GetAccount() (*model.Account, error) {
 	if err != nil {
 		return nil, err
 	}
+	cache.Set(key, toCachedAccount(&account))
 	return &account, nil
 }
 
@@ -164,6 +205,7 @@ func (as *AccountService) SyncConfiguredPassword(password string) (changed bool,
 	if err := config.DB.Model(account).Updates(updates).Error; err != nil {
 		return false, err
 	}
+	cache.Del(cache.AccountKey())
 	return true, nil
 }
 
@@ -181,6 +223,8 @@ func (as *AccountService) createAccount(username, password string) (*model.Accou
 	if err := config.DB.Create(account).Error; err != nil {
 		return nil, err
 	}
+	// 账户已创建（此前查询可能得到“无账户”），失效账户缓存
+	cache.Del(cache.AccountKey())
 	return account, nil
 }
 
@@ -278,6 +322,8 @@ func (as *AccountService) UpdateCredentials(username, currentPassword, newUserna
 	if err := config.DB.Model(account).Updates(updates).Error; err != nil {
 		return nil, err
 	}
+	// 用户名/密码/凭据版本已变更，失效账户缓存，保证后续鉴权立即读到新版本
+	cache.Del(cache.AccountKey())
 	// gorm 会把 map 中的值回写到 model，这里显式同步一次，避免依赖该行为
 	if usernameChanged {
 		account.Username = newUsername

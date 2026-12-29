@@ -20,6 +20,7 @@ var (
 	telegramToken  string
 	dbType         string
 	dsn            string
+	redisURL       string
 	logPath        string
 	jwtSecret      string
 	jwtExpiresTime string
@@ -28,27 +29,35 @@ var (
 )
 
 func init() {
-	defaults := config.DefaultConfig()
-	flag.StringVar(&configPath, "f", "", "YAML config file path (default "+config.DefaultConfigFile+", created with built-in defaults when missing)")
-	flag.StringVar(&configPath, "config", "", "YAML config file path (default "+config.DefaultConfigFile+", created with built-in defaults when missing)")
-	flag.StringVar(&listen, "listen", defaults.Server.Listen, "Listen address")
-	flag.StringVar(&listen, "L", defaults.Server.Listen, "Listen address")
-	flag.StringVar(&authUser, "user", defaults.Auth.User, "Initial account username (only used on first run)")
-	flag.StringVar(&authUser, "U", defaults.Auth.User, "Initial account username (only used on first run)")
-	flag.StringVar(&authPassword, "password", defaults.Auth.Password, "Initial account password (random and printed on first run when empty; when set, it is synced to the database on every start)")
-	flag.StringVar(&authPassword, "P", defaults.Auth.Password, "Initial account password (random and printed on first run when empty; when set, it is synced to the database on every start)")
-	flag.StringVar(&telegramToken, "token", defaults.Telegram.BotToken, "Telegram bot token")
-	flag.StringVar(&telegramToken, "T", defaults.Telegram.BotToken, "Telegram bot token")
-	flag.StringVar(&dbType, "type", defaults.Database.Type, "Database type (sqlite, mysql, postgres)")
-	flag.StringVar(&dsn, "dsn", defaults.Database.DSN, "Database connection string")
-	flag.StringVar(&logPath, "log", defaults.Log.Path, "Log file path")
-	flag.StringVar(&jwtSecret, "jwt-secret", defaults.JWT.Secret, "JWT secret key (leave empty to auto-generate a random secret stored in the database; set >= 32 random chars to pin it)")
-	flag.StringVar(&jwtExpiresTime, "jwt-expires-time", defaults.JWT.ExpiresTime, "JWT expires time (e.g., 24h, 30m)")
-	flag.BoolVar(&debug, "debug", defaults.Server.Debug, "Enable debug mode")
-	flag.BoolVar(&debug, "d", defaults.Server.Debug, "Enable debug mode")
-	flag.BoolVar(&printVersion, "version", false, "Print version and exit")
-	flag.BoolVar(&printVersion, "v", false, "Print version and exit")
+	registerFlags(flag.CommandLine)
 	flag.Usage = usage
+}
+
+// registerFlags 注册全部命令行参数到指定 FlagSet（便于测试复用）
+func registerFlags(fs *flag.FlagSet) {
+	defaults := config.DefaultConfig()
+	fs.StringVar(&configPath, "f", "", "YAML config file path (default "+config.DefaultConfigFile+", created with built-in defaults when missing)")
+	fs.StringVar(&configPath, "config", "", "YAML config file path (default "+config.DefaultConfigFile+", created with built-in defaults when missing)")
+	fs.StringVar(&listen, "listen", defaults.Server.Listen, "Listen address")
+	fs.StringVar(&listen, "L", defaults.Server.Listen, "Listen address")
+	fs.StringVar(&authUser, "user", defaults.Auth.User, "Initial account username (only used on first run)")
+	fs.StringVar(&authUser, "U", defaults.Auth.User, "Initial account username (only used on first run)")
+	fs.StringVar(&authPassword, "password", defaults.Auth.Password, "Initial account password (random and printed on first run when empty; when set, it is synced to the database on every start)")
+	fs.StringVar(&authPassword, "P", defaults.Auth.Password, "Initial account password (random and printed on first run when empty; when set, it is synced to the database on every start)")
+	fs.StringVar(&telegramToken, "token", defaults.Telegram.BotToken, "Telegram bot token")
+	fs.StringVar(&telegramToken, "T", defaults.Telegram.BotToken, "Telegram bot token")
+	fs.StringVar(&dbType, "type", defaults.Database.Type, "Database type (sqlite, mysql, postgres)")
+	fs.StringVar(&dsn, "dsn", defaults.Database.DSN, "Database connection string")
+	fs.StringVar(&redisURL, "redis-url", "", "Enable Redis cache via URL redis://[user:password@]host:port/dbnum (overrides the redis section in the config file)")
+	fs.StringVar(&redisURL, "redis", "", "Alias of --redis-url")
+	fs.StringVar(&redisURL, "r", "", "Alias of --redis-url")
+	fs.StringVar(&logPath, "log", defaults.Log.Path, "Log file path")
+	fs.StringVar(&jwtSecret, "jwt-secret", defaults.JWT.Secret, "JWT secret key (leave empty to auto-generate a random secret stored in the database; set >= 32 random chars to pin it)")
+	fs.StringVar(&jwtExpiresTime, "jwt-expires-time", defaults.JWT.ExpiresTime, "JWT expires time (e.g., 24h, 30m)")
+	fs.BoolVar(&debug, "debug", defaults.Server.Debug, "Enable debug mode")
+	fs.BoolVar(&debug, "d", defaults.Server.Debug, "Enable debug mode")
+	fs.BoolVar(&printVersion, "version", false, "Print version and exit")
+	fs.BoolVar(&printVersion, "v", false, "Print version and exit")
 }
 
 var usageStr = `
@@ -61,6 +70,7 @@ Optional parameters:
     -T,   --token                    Telegram bot token
           --type                     Database type (sqlite, mysql, postgres, default sqlite)
           --dsn                      Database connection string (default file:./cloudgram.db?cache=shared&mode=rwc)
+    -r,   --redis-url                Enable Redis cache via URL redis://[user:password@]host:port/dbnum (alias: --redis; overrides the redis section in the config file)
           --log                      Log file path
           --jwt-secret               JWT secret key (default: auto-generated random secret stored in the database; set >= 32 random chars to pin it)
           --jwt-expires-time         JWT expires time (default 24h)
@@ -89,9 +99,14 @@ func loadConfig(path string) (cfg *config.Config, created bool, err error) {
 }
 
 // applyFlagOverrides 用显式传入的命令行参数覆盖配置文件中的对应字段。
-// 通过 flag.Visit 判断某个参数是否显式出现，未出现则保留配置文件（或默认值）中的值
-func applyFlagOverrides(cfg *config.Config) {
+// 通过 flag.Visit 判断某个参数是否显式出现，未出现则保留配置文件（或默认值）中的值。
+// 返回错误仅来自参数值无法解析的情况（例如 --redis-url 格式错误）
+func applyFlagOverrides(cfg *config.Config) error {
+	var overrideErr error
 	flag.Visit(func(f *flag.Flag) {
+		if overrideErr != nil {
+			return
+		}
 		switch f.Name {
 		case "L", "listen":
 			cfg.Server.Listen = listen
@@ -105,6 +120,15 @@ func applyFlagOverrides(cfg *config.Config) {
 			cfg.Database.Type = dbType
 		case "dsn":
 			cfg.Database.DSN = dsn
+		case "redis-url", "redis", "r":
+			// Redis 只支持 URL 形式导入：覆盖配置文件 redis 段中的地址/账号/密码/库号并强制启用，
+			// key_prefix、ttl 等 URL 无法表达的字段仍沿用配置文件或默认值
+			parsed, err := config.ParseRedisURL(redisURL, cfg.Redis)
+			if err != nil {
+				overrideErr = fmt.Errorf("--%s: %w", f.Name, err)
+				return
+			}
+			cfg.Redis = parsed
 		case "log":
 			cfg.Log.Path = logPath
 		case "jwt-secret":
@@ -115,6 +139,7 @@ func applyFlagOverrides(cfg *config.Config) {
 			cfg.Server.Debug = debug
 		}
 	})
+	return overrideErr
 }
 
 func main() {
@@ -133,7 +158,9 @@ func main() {
 		logger.FatalLogF("Failed to load config: %v", err)
 	}
 	// 显式传入的命令行参数覆盖配置文件中的同名字段
-	applyFlagOverrides(cfg)
+	if err := applyFlagOverrides(cfg); err != nil {
+		logger.FatalLogF("Invalid command line option: %v", err)
+	}
 	if err := cfg.Validate(); err != nil {
 		logger.FatalLogF("Invalid config: %v", err)
 	}
@@ -175,6 +202,16 @@ func main() {
 			logger.FatalLogF("Failed to initialize JWT secret: %v", err)
 		}
 	}
+
+	// 初始化 Redis 缓存（默认不启用）：启用但连接失败时降级为直接查询数据库，不阻断启动
+	if err := initialize.InitRedis(); err != nil {
+		logger.SysErrorF("Redis 缓存初始化失败，已降级为直接查询数据库: %v", err)
+	}
+	defer func() {
+		if err := initialize.CloseRedis(); err != nil {
+			logger.SysErrorF("关闭 Redis 连接失败: %v", err)
+		}
+	}()
 
 	// 启动服务器
 	initialize.RunServer()

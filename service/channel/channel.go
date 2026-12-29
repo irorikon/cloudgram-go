@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/irorikon/cloudgram-go/cache"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model"
 	"gorm.io/gorm"
@@ -12,6 +13,17 @@ import (
 type ChannelService struct{}
 
 var ChannelApp = new(ChannelService)
+
+// invalidateChannelCache 失效与频道相关的缓存：
+// 频道详情、频道列表（全部/单个可取频道）、以及包含频道与目录信息的访客访问范围
+func invalidateChannelCache(channelId int64) {
+	keys := []string{cache.ChannelKey(channelId), cache.GuestScopeKey(),
+		cache.ChannelListKey(true, true),
+		cache.ChannelListKey(true, false),
+		cache.ChannelListKey(false, false),
+	}
+	cache.Del(keys...)
+}
 
 // CreateTGChannel 创建Telegram频道
 func (cs *ChannelService) CreateTGChannel(channelId int64, channelName string) (*model.Channel, error) {
@@ -35,12 +47,21 @@ func (cs *ChannelService) CreateTGChannel(channelId int64, channelName string) (
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		return tx.Create(channel).Error
 	})
-
-	return channel, err
+	if err != nil {
+		return channel, err
+	}
+	// 新增频道会影响频道列表与访客可访问频道，失效相关缓存
+	invalidateChannelCache(channelId)
+	return channel, nil
 }
 
-// GetChannelByID 根据频道ID查询频道，不存在时返回 nil, nil
+// GetChannelByID 根据频道ID查询频道，不存在时返回 nil, nil。
+// 上传、下载、访客访问都会校验频道，结果会写入 Redis 缓存（启用时），频道变更时失效
 func (cs *ChannelService) GetChannelByID(channelId int64) (*model.Channel, error) {
+	key := cache.ChannelKey(channelId)
+	if cached, ok := cache.Get[*model.Channel](key); ok {
+		return cached, nil
+	}
 	var channel model.Channel
 	err := config.DB.Where("channel_id = ?", channelId).First(&channel).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -49,6 +70,7 @@ func (cs *ChannelService) GetChannelByID(channelId int64) (*model.Channel, error
 	if err != nil {
 		return nil, err
 	}
+	cache.Set(key, &channel)
 	return &channel, nil
 }
 
@@ -70,6 +92,7 @@ func (cs *ChannelService) DeleteTGChannel(channelId int64) error {
 	if result.RowsAffected == 0 {
 		return errors.New("channel not found")
 	}
+	invalidateChannelCache(channelId)
 	return nil
 }
 
@@ -87,6 +110,8 @@ func (cs *ChannelService) UpdateTGChannelMessageId(channelId int64, messageId in
 	if err != nil {
 		return nil, err
 	}
+	// message_id 与 limited 变更会影响频道详情和“取可用频道”的缓存
+	invalidateChannelCache(channelId)
 
 	var channel model.Channel
 	if err := config.DB.Where("channel_id = ?", channelId).First(&channel).Error; err != nil {
@@ -105,6 +130,7 @@ func (cs *ChannelService) UpdateTGChannelName(channelId int64, channelName strin
 		Update("name", channelName).Error; err != nil {
 		return nil, err
 	}
+	invalidateChannelCache(channelId)
 
 	var channel model.Channel
 	if err := config.DB.Where("channel_id = ?", channelId).First(&channel).Error; err != nil {
@@ -114,19 +140,39 @@ func (cs *ChannelService) UpdateTGChannelName(channelId int64, channelName strin
 	return &channel, nil
 }
 
-// FindTGChannels 查询频道
+// FindTGChannels 查询频道。
+// 上传/下载需要挑选可用频道，结果会按“全部列表”与“单个可用频道”两种视图写入 Redis 缓存（启用时），
+// 频道增删改时失效
 func (cs *ChannelService) FindTGChannels(one, limited bool) (any, error) {
+	key := cache.ChannelListKey(one, limited)
 	if one {
+		if cached, ok := cache.Get[*model.Channel](key); ok {
+			if cached == nil {
+				return nil, nil
+			}
+			return cached, nil
+		}
 		var channel model.Channel
 		db := config.DB.Where("limited = ?", limited)
 		err := db.First(&channel).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
-		return &channel, err
+		if err != nil {
+			return nil, err
+		}
+		cache.Set(key, &channel)
+		return &channel, nil
 	}
 
+	if cached, ok := cache.Get[[]model.Channel](key); ok {
+		return cached, nil
+	}
 	var channels []model.Channel
 	err := config.DB.Find(&channels).Error
-	return channels, err
+	if err != nil {
+		return channels, err
+	}
+	cache.Set(key, channels)
+	return channels, nil
 }

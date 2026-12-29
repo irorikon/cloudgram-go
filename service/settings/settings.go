@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/irorikon/cloudgram-go/cache"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model"
 	"github.com/irorikon/cloudgram-go/service/channel"
@@ -40,8 +41,13 @@ func normalizeDirectory(directory string) string {
 	return "/" + strings.Join(segments, "/")
 }
 
-// GetGuestAccess 读取访客访问配置，未配置时返回默认（关闭）配置
+// GetGuestAccess 读取访客访问配置，未配置时返回默认（关闭）配置。
+// 访客接口每次请求都会读取该配置，启用 Redis 时缓存结果，保存配置时失效
 func (s *SettingsService) GetGuestAccess() (*model.GuestAccessSettings, error) {
+	key := cache.GuestAccessKey()
+	if cached, ok := cache.Get[*model.GuestAccessSettings](key); ok && cached != nil {
+		return cached, nil
+	}
 	var setting model.Setting
 	err := config.DB.First(&setting, "key = ?", model.SettingKeyGuestAccess).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -55,6 +61,7 @@ func (s *SettingsService) GetGuestAccess() (*model.GuestAccessSettings, error) {
 		return nil, err
 	}
 	cfg.Directory = normalizeDirectory(cfg.Directory)
+	cache.Set(key, cfg)
 	return cfg, nil
 }
 
@@ -86,14 +93,18 @@ func (s *SettingsService) SaveGuestAccess(cfg *model.GuestAccessSettings) error 
 	var setting model.Setting
 	err = config.DB.First(&setting, "key = ?", model.SettingKeyGuestAccess).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return config.DB.Create(&model.Setting{Key: model.SettingKeyGuestAccess, Value: string(data)}).Error
+		err = config.DB.Create(&model.Setting{Key: model.SettingKeyGuestAccess, Value: string(data)}).Error
+	} else if err == nil {
+		err = config.DB.Model(&model.Setting{}).
+			Where("key = ?", model.SettingKeyGuestAccess).
+			Update("value", string(data)).Error
 	}
 	if err != nil {
 		return err
 	}
-	return config.DB.Model(&model.Setting{}).
-		Where("key = ?", model.SettingKeyGuestAccess).
-		Update("value", string(data)).Error
+	// 配置已变更，失效访客配置与访问范围缓存
+	cache.Del(cache.GuestAccessKey(), cache.GuestScopeKey())
+	return nil
 }
 
 // ResolveGuestDirectory 解析目录路径对应的目录记录。
@@ -125,7 +136,13 @@ func (s *SettingsService) ResolveGuestDirectory(channelID int64, directory strin
 
 // ResolveGuestScope 解析当前生效的访客访问范围。
 // 未开启、频道已删除或目录已不存在时返回 ErrGuestDisabled，访客接口据此拒绝访问。
+// 访客接口每个请求都要解析范围，结果会写入 Redis 缓存（启用时）；
+// 访客配置、频道、目录任一变化都会使该缓存失效
 func (s *SettingsService) ResolveGuestScope() (*model.GuestScope, error) {
+	key := cache.GuestScopeKey()
+	if cached, ok := cache.Get[*model.GuestScope](key); ok && cached != nil {
+		return cached, nil
+	}
 	cfg, err := s.GetGuestAccess()
 	if err != nil {
 		return nil, err
@@ -147,5 +164,7 @@ func (s *SettingsService) ResolveGuestScope() (*model.GuestScope, error) {
 		return nil, ErrGuestDisabled
 	}
 
-	return &model.GuestScope{Settings: *cfg, Channel: ch, Directory: directory}, nil
+	scope := &model.GuestScope{Settings: *cfg, Channel: ch, Directory: directory}
+	cache.Set(key, scope)
+	return scope, nil
 }

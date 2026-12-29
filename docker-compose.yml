@@ -18,6 +18,9 @@ services:
       - TELEGRAM_BOT_TOKEN=your_telegram_bot_token
       - DB_TYPE=sqlite
       - DB_DSN=
+      # 可选：启用 Redis 缓存（URL 形式，覆盖 config.yaml 的 redis 段；默认不启用）
+      # 格式：redis://[user:password@]host:port/dbnum，容器内使用服务名访问
+      # - REDIS_URL=redis://redis:6379/0
       - LOG_PATH=/app/logs
       - JWT_SECRET_KEY=your_jwt_secret_key
       - DEBUG=false
@@ -26,3 +29,20 @@ services:
       - ./logs:/app/logs
       # 可选：挂载配置目录，配合 CONFIG_PATH 持久化 YAML 配置
       # - ./config:/app/config
+
+  # 可选：Redis 缓存（默认关闭）。
+  # 启用方式二选一（REDIS_URL 优先级更高，会覆盖配置文件中的地址/账号/密码/库号并强制启用）：
+  #   1) 在上面的 environment 中设置 REDIS_URL=redis://redis:6379/0
+  #   2) 在 config.yaml 中设置：
+  #        redis:
+  #          enabled: true
+  #          addr: redis:6379   # 容器内使用服务名访问
+  #          key_prefix: "cloudgram:"
+  #          ttl: 5m
+  # Redis 不可用时会自动降级为直接查询数据库，不影响服务启动与使用。
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: cloudgram-redis
+  #   restart: unless-stopped
+  #   volumes:
+  #     - ./redis:/data

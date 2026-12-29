@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/goccy/go-yaml"
 	"github.com/mymmrac/telego"
+	"github.com/redis/go-redis/v9"
 	"github.com/songzhibin97/gkit/cache/local_cache"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
@@ -30,6 +32,7 @@ type Config struct {
 	Auth     AuthConfig     `yaml:"auth" json:"auth"`
 	Telegram TelegramConfig `yaml:"telegram" json:"telegram"`
 	Database DatabaseConfig `yaml:"database" json:"database"`
+	Redis    RedisConfig    `yaml:"redis" json:"redis"`
 	Log      LogConfig      `yaml:"log" json:"log"`
 	JWT      JWTConfig      `yaml:"jwt" json:"jwt"`
 }
@@ -61,6 +64,18 @@ type TelegramConfig struct {
 type DatabaseConfig struct {
 	Type string `yaml:"type" json:"type"` // 数据库类型：sqlite、mysql、postgres
 	DSN  string `yaml:"dsn" json:"dsn"`   // 数据库连接串
+}
+
+// RedisConfig Redis 缓存相关配置。默认不启用；启用后缓存频道、文件目录、文件分片、访客范围、账户等高频查询结果，
+// 减少前端等待时间。缓存只做加速：Redis 连接或读写异常时自动回退为直接查询数据库，接口不受影响
+type RedisConfig struct {
+	Enabled   bool   `yaml:"enabled" json:"enabled"`       // 是否启用 Redis 缓存
+	Addr      string `yaml:"addr" json:"addr"`             // Redis 地址，例如 127.0.0.1:6379
+	Username  string `yaml:"username" json:"username"`     // Redis ACL 用户名，留空表示使用默认用户
+	Password  string `yaml:"password" json:"password"`     // Redis 密码，留空表示无密码
+	DB        int    `yaml:"db" json:"db"`                 // Redis 数据库编号
+	KeyPrefix string `yaml:"key_prefix" json:"key_prefix"` // 缓存键前缀，避免与其他应用共用 Redis 时键名冲突
+	TTL       string `yaml:"ttl" json:"ttl"`               // 缓存有效期，例如 5m、1h
 }
 
 // LogConfig 日志相关配置
@@ -105,12 +120,15 @@ var (
 	// 初始指向内置默认配置，保证单元测试等场景可直接使用
 	C = DefaultConfig()
 
-	Version = "1.2.4"
+	Version = "1.2.5"
 )
 
 // 全局参数配置
 var (
-	DB                 *gorm.DB
+	DB *gorm.DB
+	// Redis 可选的查询结果缓存客户端：未启用（redis.enabled=false）或初始化失败时为 nil，
+	// 缓存读写会直接跳过，调用方回退为查询数据库
+	Redis              *redis.Client
 	TeleBot            *telego.Bot
 	Routers            gin.RoutesInfo
 	BlackCache         local_cache.Cache
@@ -149,6 +167,15 @@ func DefaultConfig() *Config {
 			Type: "sqlite",
 			DSN:  "file:./cloudgram.db?cache=shared&mode=rwc",
 		},
+		Redis: RedisConfig{
+			Enabled:   false,
+			Addr:      "127.0.0.1:6379",
+			Username:  "",
+			Password:  "",
+			DB:        0,
+			KeyPrefix: "cloudgram:",
+			TTL:       "5m",
+		},
 		Log: LogConfig{
 			Path: "",
 		},
@@ -179,6 +206,19 @@ func (c *Config) Validate() error {
 	case "sqlite", "mysql", "postgres":
 	default:
 		return fmt.Errorf("database.type 不支持: %q（可选 sqlite、mysql、postgres）", c.Database.Type)
+	}
+	// redis 仅在启用时校验：默认不启用时保留的默认值不应阻止启动
+	if c.Redis.Enabled {
+		if strings.TrimSpace(c.Redis.Addr) == "" {
+			return errors.New("redis.addr 不能为空（redis.enabled 为 true 时必填）")
+		}
+		if c.Redis.DB < 0 {
+			return errors.New("redis.db 不能为负数")
+		}
+		ttl, err := time.ParseDuration(strings.TrimSpace(c.Redis.TTL))
+		if err != nil || ttl <= 0 {
+			return fmt.Errorf("redis.ttl 格式错误: %q（需为大于 0 的时长，例如 5m、1h）", c.Redis.TTL)
+		}
 	}
 	// jwt.secret 允许留空或为弱密钥：启动时会自动生成随机密钥并保存到数据库
 	return nil
@@ -273,9 +313,21 @@ func defaultConfigComments() yaml.CommentMap {
 		"$.database":           {head("数据库配置")},
 		"$.database.type":      {head("数据库类型：sqlite、mysql、postgres")},
 		"$.database.dsn":       {head("数据库连接串")},
-		"$.log":                {head("日志配置")},
-		"$.log.path":           {head("日志目录，留空时仅输出到控制台")},
-		"$.jwt":                {head("JWT 配置")},
+		"$.redis": {head(
+			"Redis 缓存配置（默认不启用）：启用后缓存频道、文件目录、文件分片、访客范围、账户等高频查询结果，减少前端等待",
+			"缓存只做加速：Redis 不可用或响应超时时自动回退为直接查询数据库，接口不受影响",
+			"也可用命令行 -r/--redis-url（或 Docker 环境变量 REDIS_URL）直接以 redis://[user:password@]host:port/dbnum 启用并覆盖本段",
+		)},
+		"$.redis.enabled":    {head("是否启用 Redis 缓存，默认 false")},
+		"$.redis.addr":       {head("Redis 地址，例如 127.0.0.1:6379")},
+		"$.redis.username":   {head("Redis ACL 用户名，留空表示使用默认用户")},
+		"$.redis.password":   {head("Redis 密码，留空表示无密码")},
+		"$.redis.db":         {head("Redis 数据库编号（0-15）")},
+		"$.redis.key_prefix": {head("缓存键前缀，避免与其他应用共用 Redis 时键名冲突")},
+		"$.redis.ttl":        {head("缓存有效期，例如 5m、1h；数据变更时会主动失效对应缓存，TTL 为兜底上限")},
+		"$.log":              {head("日志配置")},
+		"$.log.path":         {head("日志目录，留空时仅输出到控制台")},
+		"$.jwt":              {head("JWT 配置")},
 		"$.jwt.secret": {head(
 			"JWT 签名密钥：留空时自动生成随机密钥并保存到数据库（推荐），重启后沿用；",
 			"手动设置时请使用不少于 32 位的随机字符串（例如 openssl rand -base64 48），弱密钥会被自动生成的密钥替换",

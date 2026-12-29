@@ -20,6 +20,7 @@ type jwtSecretSetting struct {
 // EnsureStoredJWTSecret 读取或创建保存在 settings 表的 JWT 随机密钥。
 // 已保存且强度足够时直接复用（重启后已签发的令牌仍然有效）；否则生成新的随机密钥并落库。
 // 返回值 created 表示本次是否新生成（或覆盖了损坏/过弱的记录）。
+// 该方法只在启动阶段调用一次，因此不参与 Redis 缓存（避免缓存密钥这类敏感值，也无需额外失效逻辑）
 func (s *SettingsService) EnsureStoredJWTSecret() (secret string, created bool, err error) {
 	var settings []model.Setting
 	// 使用 Find 而非 First：记录不存在属于正常情况（首次启动），避免 gorm 打印 record not found 噪音日志

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/irorikon/cloudgram-go/cache"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model"
 	"gorm.io/gorm"
@@ -68,6 +69,20 @@ func isConvertToError(err error) bool {
 	return strings.Contains(msg, "GBK") || strings.Contains(msg, "UTF8") || strings.Contains(msg, "convert_to")
 }
 
+// invalidateFileListCache 失效目录列表缓存：每个受影响目录分别删除“全部文件”和“仅文件夹”两种视图的缓存。
+// 目录结构变化也会影响访客访问范围（其中包含目录解析结果），这里一并失效
+func invalidateFileListCache(channelID int64, parentIDs ...*uuid.UUID) {
+	keys := make([]string, 0, len(parentIDs)*2+1)
+	keys = append(keys, cache.GuestScopeKey())
+	for _, parentID := range parentIDs {
+		keys = append(keys,
+			cache.FileListKey(channelID, parentID, false),
+			cache.FileListKey(channelID, parentID, true),
+		)
+	}
+	cache.Del(keys...)
+}
+
 // listFiles 查询指定频道、指定目录下的文件列表
 // onlyDirs 为 true 时只返回文件夹；排序时文件夹优先，名称按拼音(GBK)顺序
 func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs bool) ([]*model.File, error) {
@@ -87,6 +102,12 @@ func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs b
 		if parent.ChannelID != channelID {
 			return nil, errors.New("parent directory does not belong to this channel")
 		}
+	}
+
+	// 列表查询的缓存命中率高（文件增删改时由各写操作失效对应目录），命中时直接返回
+	listKey := cache.FileListKey(channelID, parentID, onlyDirs)
+	if cached, ok := cache.Get[[]*model.File](listKey); ok {
+		return cached, nil
 	}
 
 	build := func(order string) *gorm.DB {
@@ -114,6 +135,7 @@ func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs b
 		files = nil
 		err = build(order).Find(&files).Error
 		if err == nil {
+			cache.Set(listKey, files)
 			return files, nil
 		}
 		if !isConvertToError(err) {
@@ -135,6 +157,9 @@ func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs b
 		if !isConvertToError(err) {
 			break
 		}
+	}
+	if err == nil {
+		cache.Set(listKey, files)
 	}
 	return files, err
 }
@@ -180,14 +205,24 @@ func (f *FileService) IsWithinDirectory(file *model.File, channelID int64, ances
 	return false
 }
 
-// GetFileInfo 根据ID获取文件信息
+// GetFileInfo 根据ID获取文件信息。
+// 文件详情是列目录、上传、下载、访客访问等链路的公共前置查询，结果会写入 Redis 缓存（启用时），
+// 重命名、移动、删除等写操作会失效对应缓存
 func (f *FileService) GetFileInfo(fileID uuid.UUID) (*model.File, error) {
+	key := cache.FileInfoKey(fileID)
+	if cached, ok := cache.Get[*model.File](key); ok && cached != nil {
+		return cached, nil
+	}
 	var file model.File
 	err := config.DB.First(&file, "id = ?", fileID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errors.New("file not found")
 	}
-	return &file, err
+	if err != nil {
+		return nil, err
+	}
+	cache.Set(key, &file)
+	return &file, nil
 }
 
 // GetFilesInfo 根据ID获取文件信息
@@ -336,8 +371,12 @@ func (f *FileService) AddFileInfo(channelID int64, name, mimeType string, parent
 		Size:      size,
 		MimeType:  mimeType,
 	}
-	err = config.DB.Create(file).Error
-	return file, err
+	if err := config.DB.Create(file).Error; err != nil {
+		return file, err
+	}
+	// 新增文件/目录后父目录列表发生变化，失效其缓存
+	invalidateFileListCache(channelID, parentID)
+	return file, nil
 }
 
 // UpdateFileInfo 更新文件
@@ -372,8 +411,13 @@ func (f *FileService) renameFile(fileID uuid.UUID, newName string) (*model.File,
 		return nil, errors.New("file name already exists")
 	}
 
-	err = config.DB.Model(&model.File{}).Where("id = ?", fileID).
-		Update("name", newName).Error
+	if err := config.DB.Model(&model.File{}).Where("id = ?", fileID).
+		Update("name", newName).Error; err != nil {
+		return nil, err
+	}
+	// 失效文件详情与其所在目录的列表缓存，下面的 GetFileInfo 会写入更新后的详情
+	cache.Del(cache.FileInfoKey(fileID))
+	invalidateFileListCache(file.ChannelID, file.ParentID)
 	return f.GetFileInfo(fileID)
 }
 
@@ -476,6 +520,17 @@ func (f *FileService) moveFile(fileID uuid.UUID, fileIDs uuid.UUIDs, newParentID
 		return nil, fmt.Errorf("failed to update parent directory: %w", err)
 	}
 
+	// 失效被移动文件的详情缓存，以及原目录与目标目录的列表缓存
+	infoKeys := make([]string, 0, len(moveIds))
+	affectedParents := make([]*uuid.UUID, 0, len(files)+1)
+	affectedParents = append(affectedParents, newParentID)
+	for _, file := range files {
+		infoKeys = append(infoKeys, cache.FileInfoKey(file.ID))
+		affectedParents = append(affectedParents, file.ParentID)
+	}
+	cache.Del(infoKeys...)
+	invalidateFileListCache(channelID, affectedParents...)
+
 	// 重新获取更新后的文件信息
 	return f.GetFilesInfo(moveIds)
 }
@@ -509,7 +564,7 @@ func (f *FileService) DeleteFile(fileID uuid.UUID, recursive bool) error {
 	}
 
 	var file model.File
-	if err := config.DB.Select("is_dir").Where("id = ?", fileID).First(&file).Error; err != nil {
+	if err := config.DB.Select("is_dir", "channel_id", "parent_id").Where("id = ?", fileID).First(&file).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errors.New("file not found")
 		}
@@ -520,7 +575,9 @@ func (f *FileService) DeleteFile(fileID uuid.UUID, recursive bool) error {
 		return errors.New("cannot delete a directory without recursive flag")
 	}
 
-	return config.DB.Transaction(func(tx *gorm.DB) error {
+	// 记录事务内真正删除的文件ID，事务成功后据此失效缓存
+	var deletedIDs []uuid.UUID
+	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		// 获取要删除的文件ID
 		var ids []uuid.UUID
 		if file.IsDir {
@@ -548,6 +605,24 @@ func (f *FileService) DeleteFile(fileID uuid.UUID, recursive bool) error {
 		}
 
 		// 删除文件
-		return tx.Delete(&model.File{}, "id IN ?", ids).Error
+		if err := tx.Delete(&model.File{}, "id IN ?", ids).Error; err != nil {
+			return err
+		}
+		deletedIDs = ids
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+
+	// 事务成功后失效被删除文件的详情、分片缓存，以及父目录的列表缓存
+	if len(deletedIDs) > 0 {
+		keys := make([]string, 0, len(deletedIDs)*2)
+		for _, id := range deletedIDs {
+			keys = append(keys, cache.FileInfoKey(id), cache.FileChunksKey(id))
+		}
+		cache.Del(keys...)
+	}
+	invalidateFileListCache(file.ChannelID, file.ParentID)
+	return nil
 }

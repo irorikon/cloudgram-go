@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/irorikon/cloudgram-go/cache"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/model"
 	"gorm.io/gorm"
@@ -24,7 +25,13 @@ func (f *FileChunkService) CreateFileChunk(fileID uuid.UUID, chunkIndex int, chu
 		TelegramMsgID:  telegramMsgID,
 	}
 
-	return chunk, config.DB.Create(chunk).Error
+	err := config.DB.Create(chunk).Error
+	if err != nil {
+		return chunk, err
+	}
+	// 分片列表按文件缓存，新增分片后失效对应文件的分片缓存
+	cache.Del(cache.FileChunksKey(fileID))
+	return chunk, nil
 }
 
 // GetFileChunkByID 根据分片ID获取分片信息
@@ -37,8 +44,26 @@ func (f *FileChunkService) GetFileChunkByID(id int) (*model.FileChunk, error) {
 	return &chunk, err
 }
 
-// GetFileChunksByFileID 获取文件分片列表
+// GetFileChunksByFileID 获取文件分片列表。
+// 下载/播放/访客访问都会先取分片，按文件ID缓存分片列表（单文件查询时命中缓存直接返回）；
+// 新增分片与删除文件会失效对应缓存
 func (f *FileChunkService) GetFileChunksByFileIDs(fileIDs []uuid.UUID) ([]*model.FileChunk, error) {
+	// 单文件查询（下载、播放、访客访问单文件）命中率最高，按文件ID缓存
+	if len(fileIDs) == 1 {
+		key := cache.FileChunksKey(fileIDs[0])
+		if cached, ok := cache.Get[[]*model.FileChunk](key); ok {
+			return cached, nil
+		}
+		var chunks []*model.FileChunk
+		err := config.DB.Where("file_id IN ?", fileIDs).
+			Order("file_id, chunk_index ASC").
+			Find(&chunks).Error
+		if err != nil {
+			return chunks, err
+		}
+		cache.Set(key, chunks)
+		return chunks, nil
+	}
 	var chunks []*model.FileChunk
 	err := config.DB.Where("file_id IN ?", fileIDs).
 		Order("file_id, chunk_index ASC").
@@ -108,8 +133,12 @@ func (f *FileChunkService) TransferTempChunksToFile(uploadID string, fileID uuid
 		// 清理临时记录
 		return tx.Where("upload_id = ?", uploadID).Delete(&model.TempChunk{}).Error
 	})
-
-	return transferredCount, err
+	if err != nil {
+		return transferredCount, err
+	}
+	// 正式分片已写入，失效该文件的分片缓存
+	cache.Del(cache.FileChunksKey(fileID))
+	return transferredCount, nil
 }
 
 // GetTotalChunksByUploadID 通过upload_id计算分片总数

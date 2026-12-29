@@ -45,6 +45,11 @@ if [ -n "$DB_DSN" ]; then
     ARGS="$ARGS --dsn '$DB_DSN'"
 fi
 
+# Add Redis cache URL if specified (format: redis://[user:password@]host:port/dbnum)
+if [ -n "$REDIS_URL" ]; then
+    ARGS="$ARGS --redis-url '$REDIS_URL'"
+fi
+
 # Add log file path if specified
 if [ -n "$LOG_PATH" ]; then
     ARGS="$ARGS --log '$LOG_PATH'"
