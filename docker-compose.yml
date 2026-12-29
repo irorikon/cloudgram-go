@@ -3,7 +3,6 @@ services:
     container_name: cloudgram-go
     image: your-username/cloudgram-go:latest
     restart: unless-stopped
-    network_mode: bridge
     ports:
       - "5244:5244"
     environment:
