@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/irorikon/cloudgram-go/config"
+	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model/request"
 	"github.com/irorikon/cloudgram-go/model/response"
 	"github.com/irorikon/cloudgram-go/service/account"
@@ -19,7 +20,7 @@ type SystemAuthApi struct{}
 func (a *SystemAuthApi) Login(c *gin.Context) {
 	var req request.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	// 验证用户名密码
@@ -73,8 +74,17 @@ func (a *SystemAuthApi) Refresh(c *gin.Context) {
 		return
 	}
 
-	// 使用当前用户名和凭据版本生成新的token
-	token, newClaims, err := utils.LoginToken(claims.Username, claims.TokenVersion)
+	// 刷新时轮换凭据版本：旧 Token 立即失效（持久化到数据库，重启后仍不可用），
+	// 同一时间只保留最新签发的 Token
+	if err := account.AccountApp.RevokeTokens(claims.Username); err != nil {
+		response.FailWithMessage("Token refresh failed", c)
+		return
+	}
+	nextVersion := claims.TokenVersion + 1
+	if accountInfo, err := account.AccountApp.GetAccount(); err == nil && accountInfo != nil {
+		nextVersion = accountInfo.TokenVersion
+	}
+	token, newClaims, err := utils.LoginToken(claims.Username, nextVersion)
 	if err != nil {
 		response.FailWithMessage("Token refresh failed", c)
 		return
@@ -127,7 +137,7 @@ func (a *SystemAuthApi) UpdateAccount(c *gin.Context) {
 	}
 	var req request.UpdateAccountRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 
@@ -179,8 +189,16 @@ func (a *SystemAuthApi) UpdateAccount(c *gin.Context) {
 	}, "账户信息已更新", c)
 }
 
-// Logout 退出登录：把当前令牌加入黑名单
+// Logout 退出登录：递增凭据版本使所有旧令牌失效（持久化到数据库，重启后依然无效），
+// 同时把当前令牌加入内存黑名单
 func (a *SystemAuthApi) Logout(c *gin.Context) {
+	if claims, err := utils.GetClaims(c); err == nil {
+		if err := account.AccountApp.RevokeTokens(claims.Username); err != nil {
+			logger.SysErrorF("注销时失效令牌失败: %v", err)
+			response.FailWithMessage("退出登录失败，请稍后重试", c)
+			return
+		}
+	}
 	blacklistCurrentToken(c)
 	response.OKWithMessage("已退出登录", c)
 }

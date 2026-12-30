@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,6 +36,8 @@ type Config struct {
 	Redis    RedisConfig    `yaml:"redis" json:"redis"`
 	Log      LogConfig      `yaml:"log" json:"log"`
 	JWT      JWTConfig      `yaml:"jwt" json:"jwt"`
+	WebDAV   WebDAVConfig   `yaml:"webdav" json:"webdav"`
+	Guest    GuestConfig    `yaml:"guest" json:"guest"`
 }
 
 // ServerConfig WEB 服务相关配置
@@ -93,8 +96,46 @@ type JWTConfig struct {
 	Issuer      string `yaml:"issuer" json:"issuer"`             // JWT 签发者
 }
 
+// WebDAVConfig WebDAV 服务配置：启用开关、挂载范围（频道与目录）、挂载路径前缀与 WebDAV 专用账户。
+// 整个 webdav 段都是与环境相关的设置：在「系统设置 → WebDAV」中保存后会写回配置文件本段
+// （enabled / channel_id / directory），不存入数据库：多个运行环境可能共用同一个数据库，
+// 各自以本机配置文件为准，互不影响；频道与目录只是引用数据库中的频道与目录记录（按 ID / 路径解析）；
+// 旧配置文件没有本段时默认为关闭、未选择挂载范围
+type WebDAVConfig struct {
+	Enabled   bool   `yaml:"enabled" json:"enabled"`       // 是否启用 WebDAV（系统设置中保存开关后写回本字段）
+	Prefix    string `yaml:"prefix" json:"prefix"`         // 访问路径前缀，默认 /webdav，不能占用 /api、/assets 等保留路径
+	Username  string `yaml:"username" json:"username"`     // WebDAV 专用用户名；留空时沿用系统账户登录
+	Password  string `yaml:"password" json:"password"`     // WebDAV 专用密码；留空时沿用系统账户密码，需与 username 同时配置或同时留空
+	ChannelID int64  `yaml:"channel_id" json:"channel_id"` // 挂载的频道 ID；0 表示未选择（WebDAV 不可用）
+	Directory string `yaml:"directory" json:"directory"`   // 挂载的目录路径（相对频道根目录），留空表示整个频道
+}
+
+// GuestConfig 访客访问配置：是否启用、访客可浏览的频道与目录。
+// 整个 guest 段都是与环境相关的设置：在「系统设置 → 访客访问」中保存后会写回配置文件本段，不存入数据库
+// （多个运行环境可能共用同一个数据库，各自以本机配置文件为准）；频道与目录只是引用数据库中的频道与目录记录；
+// 旧配置文件没有本段时默认为关闭
+type GuestConfig struct {
+	Enabled   bool   `yaml:"enabled" json:"enabled"`       // 是否启用访客访问（系统设置中保存后写回本字段）
+	ChannelID int64  `yaml:"channel_id" json:"channel_id"` // 访客可浏览的频道 ID；0 表示未选择
+	Directory string `yaml:"directory" json:"directory"`   // 访客可浏览的目录路径（相对频道根目录），留空表示整个频道
+}
+
 // MinJWTSecretLength JWT 签名密钥最小长度：HS256 建议使用 256 位（32 字节）随机值
 const MinJWTSecretLength = 32
+
+// DefaultWebDAVPrefix 未配置 webdav.prefix 时使用的默认访问路径前缀
+const DefaultWebDAVPrefix = "/webdav"
+
+// webdavReservedPrefixes WebDAV 前缀禁止占用的保留路径（含其子路径）：后端 API 与前端静态资源目录
+var webdavReservedPrefixes = []string{"/api", "/assets"}
+
+// webdavReservedPaths WebDAV 前缀禁止占用的保留路径（精确匹配）：根路径与前端静态文件
+var webdavReservedPaths = map[string]bool{
+	"/":              true,
+	"/index.html":    true,
+	"/favicon.svg":   true,
+	"/theme-init.js": true,
+}
 
 // weakJWTSecrets 历史版本与示例文档中出现过的占位密钥，视为弱密钥
 var weakJWTSecrets = map[string]bool{
@@ -186,6 +227,12 @@ func DefaultConfig() *Config {
 			BufferTime:  "1h",
 			Issuer:      "CloudGram-Go",
 		},
+		WebDAV: WebDAVConfig{
+			Enabled:  false,
+			Prefix:   DefaultWebDAVPrefix,
+			Username: "",
+			Password: "",
+		},
 	}
 }
 
@@ -221,7 +268,72 @@ func (c *Config) Validate() error {
 		}
 	}
 	// jwt.secret 允许留空或为弱密钥：启动时会自动生成随机密钥并保存到数据库
+	// webdav.prefix 会归一化（折叠多余斜杠、去掉结尾斜杠）后写回配置；
+	// 无论是否启用都校验：默认值本身合法，提前暴露拼写错误，避免启用后才在启动阶段失败
+	prefix, err := normalizeWebDAVPrefix(c.WebDAV.Prefix)
+	if err != nil {
+		return err
+	}
+	c.WebDAV.Prefix = prefix
+	c.WebDAV.Username = strings.TrimSpace(c.WebDAV.Username)
+	if strings.Contains(c.WebDAV.Username, ":") {
+		return errors.New("webdav.username 不能包含冒号（Basic 认证的用户名分隔符）")
+	}
+	if (c.WebDAV.Username == "") != (c.WebDAV.Password == "") {
+		return errors.New("webdav.username 与 webdav.password 需同时配置或同时留空（都留空时沿用系统账户登录）")
+	}
+	// 挂载目录（访客访问与 WebDAV）统一归一化：以 / 开头、无结尾斜杠，空路径表示频道根目录
+	c.WebDAV.Directory = NormalizeDirectory(c.WebDAV.Directory)
+	c.Guest.Directory = NormalizeDirectory(c.Guest.Directory)
 	return nil
+}
+
+// splitDirectory 把目录路径拆成路径片段，兼容多余斜杠与首尾空白
+func splitDirectory(directory string) []string {
+	raw := strings.Split(strings.ReplaceAll(strings.TrimSpace(directory), "\\", "/"), "/")
+	segments := make([]string, 0, len(raw))
+	for _, segment := range raw {
+		if name := strings.TrimSpace(segment); name != "" {
+			segments = append(segments, name)
+		}
+	}
+	return segments
+}
+
+// NormalizeDirectory 统一目录路径格式：以 / 开头、无结尾斜杠，空路径表示频道根目录。
+// 访客访问与 WebDAV 的目录都使用该规则（配置校验、系统设置保存、目录解析共用同一份归一化逻辑）
+func NormalizeDirectory(directory string) string {
+	segments := splitDirectory(directory)
+	if len(segments) == 0 {
+		return ""
+	}
+	return "/" + strings.Join(segments, "/")
+}
+
+// normalizeWebDAVPrefix 校验并归一化 WebDAV 路径前缀：以 / 开头、无多余斜杠与结尾斜杠，
+// 且不能占用根路径、后端 API（/api）与前端静态资源（/assets 及入口文件）路径
+func normalizeWebDAVPrefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	if prefix == "" {
+		return "", errors.New("webdav.prefix 不能为空")
+	}
+	if !strings.HasPrefix(prefix, "/") {
+		return "", fmt.Errorf("webdav.prefix 需以 / 开头: %q", raw)
+	}
+	if strings.ContainsAny(prefix, " \t\r\n?#") {
+		return "", fmt.Errorf("webdav.prefix 不能包含空白、? 或 # 字符: %q", raw)
+	}
+	// path.Clean 折叠多余斜杠、去掉结尾斜杠，并消解 . 与 ..
+	cleaned := path.Clean(prefix)
+	if webdavReservedPaths[cleaned] {
+		return "", fmt.Errorf("webdav.prefix 不能占用保留路径 %s: %q", cleaned, raw)
+	}
+	for _, reserved := range webdavReservedPrefixes {
+		if cleaned == reserved || strings.HasPrefix(cleaned, reserved+"/") {
+			return "", fmt.Errorf("webdav.prefix 不能占用保留路径 %s: %q", reserved, raw)
+		}
+	}
+	return cleaned, nil
 }
 
 // Parse 解析 YAML 配置内容。
@@ -237,7 +349,8 @@ func Parse(data []byte) (*Config, error) {
 	return cfg, nil
 }
 
-// Load 从指定 YAML 文件加载配置（文件不存在时返回错误）
+// Load 从指定 YAML 文件加载配置（文件不存在时返回错误）。
+// 加载成功后记录该路径，系统设置中修改访客访问 / WebDAV 相关设置时会写回同一文件
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -247,6 +360,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("配置文件 %s 解析失败: %w", path, err)
 	}
+	rememberConfigFile(path)
 	return cfg, nil
 }
 
@@ -277,6 +391,7 @@ func LoadOrCreate(path string) (cfg *Config, created bool, err error) {
 		if err := WriteDefault(path); err != nil {
 			return nil, false, err
 		}
+		rememberConfigFile(path)
 		return DefaultConfig(), true, nil
 	}
 	cfg, err = Load(path)
@@ -335,5 +450,25 @@ func defaultConfigComments() yaml.CommentMap {
 		"$.jwt.expires_time": {head("JWT 过期时间，例如 24h、30m、7d")},
 		"$.jwt.buffer_time":  {head("JWT 缓冲时间，例如 1h")},
 		"$.jwt.issuer":       {head("JWT 签发者")},
+		"$.webdav": {head(
+			"WebDAV 配置：可在「系统设置 → WebDAV」中选择挂载的频道与目录，并开启 WebDAV",
+			"本段全部为与环境相关的设置，只保存在本机配置文件（不写入数据库），多个运行环境各自独立；",
+			"启用开关与挂载的频道、目录在系统设置页面保存后会写回本段对应字段",
+			"旧配置文件没有本段时默认关闭、未选择挂载范围",
+		)},
+		"$.webdav.enabled":    {head("是否启用 WebDAV，默认 false；在系统设置页面保存后会写回本字段")},
+		"$.webdav.prefix":     {head("WebDAV 访问路径前缀，默认 /webdav；不能占用 /、/api、/assets 等保留路径；修改后需重启生效")},
+		"$.webdav.username":   {head("WebDAV 专用用户名；留空时沿用系统账户登录（与 password 同时留空）")},
+		"$.webdav.password":   {head("WebDAV 专用密码；留空时沿用系统账户密码（与 username 需同时配置或同时留空）")},
+		"$.webdav.channel_id": {head("挂载的频道 ID（在系统设置页面选择频道后写回本字段）；0 表示未选择")},
+		"$.webdav.directory":  {head("挂载的目录路径（相对频道根目录，例如 /共享资料）；留空表示挂载整个频道")},
+		"$.guest": {head(
+			"访客访问配置：可在「系统设置 → 访客访问」中选择访客可浏览的频道与目录，并开启访客访问",
+			"本段全部为与环境相关的设置，只保存在本机配置文件（不写入数据库），多个运行环境各自独立；",
+			"旧配置文件没有本段时默认关闭",
+		)},
+		"$.guest.enabled":    {head("是否启用访客访问，默认 false；在系统设置页面保存后会写回本字段")},
+		"$.guest.channel_id": {head("访客可浏览的频道 ID（在系统设置页面选择频道后写回本字段）；0 表示未选择")},
+		"$.guest.directory":  {head("访客可浏览的目录路径（相对频道根目录，例如 /公共资料）；留空表示整个频道")},
 	}
 }

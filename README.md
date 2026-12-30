@@ -33,7 +33,8 @@ CloudGram-GO 是一个基于 Telegram 频道作为存储后端的网页云盘：
 - **访客只读访问**：管理员可指定一个频道与目录供未登录访客匿名浏览、在线预览与流式播放；访客接口按 IP 限流
 - **账户与鉴权**：单用户账户（bcrypt 哈希），JWT 登录 / 刷新 / 登出；修改用户名或密码后旧令牌立即失效
 - **安全加固**：登录与访客接口限流、可信反向代理配置（默认不信任代理头）、弱 JWT 密钥自动替换为数据库中的随机密钥、通用安全响应头、前端 CSP
-- **系统设置**：系统状态检测、访客访问配置管理
+- **系统设置**：系统状态检测、访客访问配置管理、WebDAV 挂载配置（频道与目录）与账户信息展示
+- **WebDAV 只读挂载**：在「系统设置 → WebDAV」中选择频道与目录并开启后，可用 WebDAV 客户端（Finder、Windows 资源管理器、RaiDrive 等）通过 `http://<host>:<port><webdav.prefix>` 浏览目录并下载文件；支持 `PROPFIND` / `GET` / `HEAD` / `OPTIONS`，Basic 认证（WebDAV 专用账户或系统账户），**只读**（不支持通过 WebDAV 上传、删除、重命名），挂载范围之外的频道与目录不可见；启用开关与挂载的频道、目录都属于与环境相关的设置，写回本机 `config.yaml` 的 `webdav` 段（不写入数据库），多个运行环境各自独立
 - **可选 Redis 缓存**：缓存频道、文件信息 / 目录列表、文件分片、访客范围、账户等高频查询；写操作主动失效，TTL 兜底，Redis 不可用时自动降级
 
 ## 目录结构
@@ -43,9 +44,9 @@ CloudGram-GO 是一个基于 Telegram 频道作为存储后端的网页云盘：
 ├── main.go                 # 程序入口：命令行参数、配置加载、启动流程
 ├── config/                 # 配置结构、默认值、YAML 读写、Redis URL 解析
 ├── initialize/             # 初始化：数据库、路由、Redis、JWT 密钥、HTTP 服务
-├── router/                 # Gin 路由注册（公开 / JWT / 访客分组）
-├── controller/             # HTTP 处理器（channel / file / system）
-├── service/                # 业务逻辑（account / channel / file / settings / telegram）
+├── router/                 # Gin 路由注册（公开 / JWT / 访客分组 / WebDAV 挂载）
+├── controller/             # HTTP 处理器（channel / file / system / webdav）
+├── service/                # 业务逻辑（account / channel / file / settings / telegram / webdav）
 ├── model/                  # GORM 模型、请求与响应结构
 ├── cache/                  # Redis 缓存封装、缓存键构造
 │   └── cachetest/          # 测试用的内存假 Redis 服务（RESP2）
@@ -183,6 +184,17 @@ jwt:
   expires_time: 24h
   buffer_time: 1h
   issuer: CloudGram-Go
+webdav:
+  enabled: false                # 是否启用 WebDAV；在系统设置页面保存后会写回本字段
+  prefix: /webdav               # 访问路径前缀，不能占用 /、/api、/assets 等保留路径；修改后需重启生效
+  username: ""                  # WebDAV 专用用户名，留空时沿用系统账户登录
+  password: ""                  # WebDAV 专用密码，需与 username 同时配置或同时留空
+  channel_id: 0                 # 挂载的频道 ID；在系统设置页面选择频道后写回本字段，0 表示未选择
+  directory: ""                 # 挂载的目录路径（相对频道根目录，如 /共享资料）；留空表示整个频道
+guest:
+  enabled: false                # 是否启用访客访问；在系统设置页面保存后会写回本字段
+  channel_id: 0                 # 访客可浏览的频道 ID；0 表示未选择
+  directory: ""                 # 访客可浏览的目录路径（相对频道根目录，如 /公共资料）；留空表示整个频道
 ```
 
 要点说明：
@@ -192,6 +204,14 @@ jwt:
 - `jwt.secret`：推荐留空，首次启动自动生成 256 位随机密钥并保存到 `settings.jwt_secret`；如需轮换，删除该记录后重启即可（旧令牌全部失效）。手动配置时请使用不少于 32 位随机字符串，占位密钥会被自动替换。
 - `database.type`：支持 `sqlite`、`mysql`、`postgres`，对应 DSN 示例：`user:pass@tcp(mysql-host:3306)/cloudgram?charset=utf8mb4&parseTime=True&loc=Local`、`host=pg-host user=postgres password=pass dbname=cloudgram port=5432 sslmode=disable TimeZone=Asia/Shanghai`。
 - `redis`：默认不启用；启用后若 Redis 连接失败，服务仍会正常启动并降级为直接查询数据库（见下一节）。
+- `webdav`：
+  - **启用开关与挂载范围**（挂载哪个频道的哪个目录）在「系统设置 → WebDAV」中修改，全部**写回本文件** `webdav` 段的 `enabled` / `channel_id` / `directory` 字段（只改写这三个字段，文件中的注释、键顺序与其它配置保持不变），**不写入数据库**：多个运行环境共用同一个数据库时，各自以本机配置文件为准，避免设置相互覆盖。频道用下拉框选择，目录可通过「浏览」按钮在频道目录树中挑选（也可以直接填写路径，留空表示整个频道）；挂载范围仍然引用数据库中的频道与目录记录，保存时会校验所选频道与目录是否存在，目录失效、频道被删除或未选择频道时，WebDAV 地址返回 404。旧配置文件没有 `webdav` 段时默认为关闭、未选择挂载范围，保存时会自动追加 `webdav` 段；配置不是通过文件加载（没有可写回的路径）时保存会返回错误；
+  - `webdav.prefix` 为访问路径前缀，默认 `/webdav`，需以 `/` 开头，末尾多余的斜杠会被自动去掉（如 `/dav/` → `/dav`）；不能占用 `/`、`/api`、`/assets` 等保留路径。修改前缀需要重启生效（路由在启动时按配置注册）；
+  - `webdav.username` / `webdav.password` 为 WebDAV 专用账户，需**同时配置或同时留空**；都留空时沿用系统账户登录（密码为系统登录密码，与网页登录共用失败次数限制）。用户名不能包含冒号（Basic 认证分隔符）；
+  - **访问方式**：`http://<host>:<port><webdav.prefix>`（例如 `http://192.168.1.10:5244/webdav`），客户端使用 Basic 认证登录后即可浏览目录、下载文件。当前为**只读挂载**，并在协议层明确向客户端表明只读：支持 `OPTIONS`、`PROPFIND`、`GET`、`HEAD`；`OPTIONS` 返回 `DAV: 1` 与 `Allow: OPTIONS, PROPFIND, GET, HEAD`（不宣告锁、不列出任何写方法）；`PUT` / `DELETE` / `MKCOL` / `COPY` / `MOVE` / `LOCK` / `UNLOCK` / `PROPPATCH` 等写入与加锁类方法统一返回 `405 Method Not Allowed` 并带 `Allow` 头；`PROPFIND` 响应中的 `supportedlock` / `lockdiscovery` 为空（不宣告任何锁能力）。部分客户端仍会显示「可写」界面（客户端自身不区分只读），此时上传/删除会收到 405 失败；文件内容按分片从 Telegram 读取，与网页端下载一致；
+  - 系统设置页面会展示访问地址、挂载范围与账户信息（密码默认掩码，可点击查看）；
+- `guest`：
+  - **访客访问**（是否开启、访客可浏览的频道与目录）在「系统设置 → 访客访问」中修改，全部**写回本文件** `guest` 段的 `enabled` / `channel_id` / `directory` 字段，**不写入数据库**：多个运行环境共用同一个数据库时各自以本机配置文件为准，避免设置相互覆盖。保存时会校验所选频道与目录是否存在；关闭时不校验历史配置，避免频道或目录失效后无法关闭；旧配置文件没有 `guest` 段时默认为关闭；配置不是通过文件加载（没有可写回的路径）时保存会返回错误；
 
 ## Redis 缓存
 
@@ -235,10 +255,11 @@ redis://[user:password@]host[:port][/dbnum]
 | 文件详情 | `cloudgram:file:info:<uuid>` | 文件重命名、删除 |
 | 目录列表（全部 / 仅目录） | `cloudgram:file:list:<channel>:<parent>:all\|dirs` | 新增文件 / 目录、删除文件、重命名所在目录下的条目 |
 | 文件分片列表 | `cloudgram:file:chunks:<uuid>` | 分片创建、文件删除 |
-| 访客访问配置与范围 | `cloudgram:setting:guest_access`、`cloudgram:guest:scope` | 保存访客设置、频道或目录变更 |
+| 访客访问范围（配置在本地 `config.yaml` 的 `guest` 段） | `cloudgram:guest:scope:<channel_id>:<directory>` | 保存访客设置、频道或目录变更 |
+| WebDAV 访问范围（配置在本地 `config.yaml` 的 `webdav` 段） | `cloudgram:webdav:scope:<channel_id>:<directory>` | 保存 WebDAV 挂载范围、开关变化、频道或目录变更 |
 | 账户信息 | `cloudgram:account:single` | 修改用户名 / 密码、账户初始化 |
 
-- **写操作主动失效**：数据变更后由业务代码删除对应缓存键，随后首次读取重建；
+- **写操作主动失效**：数据变更后由业务代码删除对应缓存键，随后首次读取重建；访客 / WebDAV 缓存键包含本地配置的频道与目录，共用同一 Redis 的多个运行环境互不干扰；
 - **TTL 兜底**：所有缓存键都设置 `redis.ttl`（默认 `5m`），即使绕过服务层直接改库，最迟在 TTL 后恢复一致；
 - **启动清理**：启动时按 `key_prefix + "*"` 扫描并删除上次运行残留的缓存，避免进程重启后读到与数据库不一致的旧值；不同应用共用同一 Redis 时请通过 `key_prefix` 隔离；
 - **降级行为**：单次缓存读写超时 500ms，超时或出错按“未命中”处理并回查数据库；启用 Redis 但连接失败时打印错误日志并继续启动（所有查询直接走数据库）；
@@ -296,6 +317,16 @@ redis://[user:password@]host[:port][/dbnum]
 | `GET` | `/api/guest/file/detail/:file_id` | 访客查看文件详情 |
 | `GET` / `HEAD` | `/api/guest/file/stream/:file_id` | 访客流式读取文件 |
 
+WebDAV 挂载端点**不在 `/api` 下**，路径前缀由配置文件 `webdav.prefix` 指定（默认 `/webdav`），使用 HTTP Basic 认证（WebDAV 专用账户或系统账户），只读：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `OPTIONS` | `<webdav.prefix>` | 返回 `DAV: 1` 与只读的 `Allow: OPTIONS, PROPFIND, GET, HEAD` 响应头 |
+| `PROPFIND` | `<webdav.prefix>/*` | 列出挂载范围内的目录与文件（`Depth: 0/1/infinity`）；`supportedlock` / `lockdiscovery` 为空，不宣告锁能力 |
+| `GET` / `HEAD` | `<webdav.prefix>/*` | 读取文件内容（支持 `Range` 断点续传） |
+
+WebDAV 未开启、未选择频道/目录或挂载范围失效时返回 `404`；认证失败返回 `401`（带 `WWW-Authenticate`）；写入与加锁类方法（`PUT` / `DELETE` / `MKCOL` / `COPY` / `MOVE` / `LOCK` / `UNLOCK` / `PROPPATCH` 等）统一返回 `405 Method Not Allowed` 并带 `Allow` 头，明确告知该挂载为只读。
+
 其余接口需携带 JWT（`Authorization` 头，登录接口返回）：
 
 - `/api/auth`：`GET refresh`、`GET profile`、`PUT account`、`POST logout`
@@ -340,4 +371,9 @@ npm run build    # 类型检查 + 生产构建
 - **上传大文件失败**：Telegram Bot API 单文件上限为 20MB；请使用前端的分片上传，接口会自动按分片上传并在合并阶段拼接。
 - **Redis 配置后启动日志提示“Redis 缓存初始化失败，已降级为直接查询数据库”**：说明已启用但无法连接（地址、密码、库号或网络问题），服务会继续以数据库直查方式运行；检查 Redis 可用性与 `REDIS_URL` / `redis` 配置。
 - **登录状态突然失效**：修改用户名或密码后旧令牌会全部失效（需要重新登录）；删除 `settings` 表中 `jwt_secret` 记录会使所有令牌失效并在重启时生成新密钥。
+- **升级后如何启用 WebDAV**：登录后在「系统设置 → WebDAV」中选择要挂载的频道与目录（目录可通过「浏览」按钮挑选，留空表示整个频道）、打开开关并保存即可（开关与频道、目录都写回本机 `config.yaml` 的 `webdav` 段 `enabled` / `channel_id` / `directory`）；旧配置文件无需迁移，升级前后默认都是关闭。客户端连接地址为 `http://<host>:<port>/webdav`（前缀可在 `config.yaml` 的 `webdav.prefix` 中修改，修改后需重启），用户名密码见「系统设置 → WebDAV」中的账户信息。
+- **WebDAV 客户端挂载成功但上传 / 删除失败 / 显示为可写**：当前为只读挂载，只支持浏览目录与下载文件。服务端已明确声明只读（`OPTIONS` 的 `Allow` 只列出 `OPTIONS, PROPFIND, GET, HEAD`、`DAV: 1` 不含锁、`PROPFIND` 不宣告锁能力），写入与加锁类方法统一返回 `405 Method Not Allowed`；但部分 WebDAV 客户端不区分读写，仍会显示上传按钮，上传/删除时会失败。如需上传、删除、重命名请使用网页端。
+- **WebDAV 地址返回 404**：说明 WebDAV 未开启、尚未选择频道/目录，或所选频道/目录已被删除。请回到「系统设置 → WebDAV」确认开关已打开且挂载范围仍然有效（可选择新的频道/目录后重新保存）。
+- **WebDAV 账户如何选择**：不配置 `webdav.username` / `webdav.password` 时沿用系统账户（页面会显示「沿用系统登录密码」）；如需独立凭据，在 `config.yaml` 中成对配置这两个字段并重启。
+- **配置 `webdav.prefix` 报错**：前缀需以 `/` 开头且不能是 `/`、`/api`、`/assets`、`/index.html` 等保留路径，也不能包含 `?`、`#` 或空白字符。
 - **反向代理后限流按代理 IP 计算**：请把代理地址填入 `server.trusted_proxies`，否则服务默认不信任 `X-Forwarded-For`。

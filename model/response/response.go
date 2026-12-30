@@ -1,6 +1,7 @@
 package response
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -51,6 +52,24 @@ func FailWithMessage(message string, c *gin.Context) {
 
 func FailWithDetailed(data any, message string, c *gin.Context) {
 	Result(Error, message, data, c)
+}
+
+// RequestTooLarge 请求体超过限制时返回 413，避免大请求被当作普通参数错误处理
+func RequestTooLarge(c *gin.Context) {
+	c.JSON(http.StatusRequestEntityTooLarge, Response{
+		Code:    Error,
+		Message: "请求体过大",
+	})
+}
+
+// FailWithBindError 统一处理请求体解析失败：超过大小限制返回 413，其余返回普通失败消息
+func FailWithBindError(err error, message string, c *gin.Context) {
+	var maxBytesErr *http.MaxBytesError
+	if errors.As(err, &maxBytesErr) {
+		RequestTooLarge(c)
+		return
+	}
+	FailWithMessage(message, c)
 }
 
 func NoAuth(message string, c *gin.Context) {

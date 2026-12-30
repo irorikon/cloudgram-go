@@ -15,13 +15,18 @@ type ChannelService struct{}
 var ChannelApp = new(ChannelService)
 
 // invalidateChannelCache 失效与频道相关的缓存：
-// 频道详情、频道列表（全部/单个可取频道）、以及包含频道与目录信息的访客访问范围
+// 频道详情、频道列表（全部/单个可取频道）、以及包含频道与目录信息的访客/WebDAV 访问范围。
+// 访客与 WebDAV 访问范围的缓存键包含本地配置的频道与目录，按当前配置删除对应缓存
 func invalidateChannelCache(channelId int64) {
-	keys := []string{cache.ChannelKey(channelId), cache.GuestScopeKey(),
+	keys := []string{cache.ChannelKey(channelId),
 		cache.ChannelListKey(true, true),
 		cache.ChannelListKey(true, false),
 		cache.ChannelListKey(false, false),
 	}
+	guest := config.GuestAccess()
+	keys = append(keys, cache.GuestScopeKey(guest.ChannelID, guest.Directory))
+	webdavChannelID, webdavDirectory := config.WebDAVScopeSettings()
+	keys = append(keys, cache.WebDAVScopeKey(webdavChannelID, webdavDirectory))
 	cache.Del(keys...)
 }
 

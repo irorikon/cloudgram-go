@@ -39,9 +39,21 @@ type GuestAccessRequest struct {
 	Directory string `json:"directory,omitempty"`
 }
 
-// SettingsRequest 系统设置更新请求
+// WebDAVRequest WebDAV 配置：
+// 启用开关与挂载的频道、目录（enabled / channel_id / directory）都属于与环境相关的设置，
+// 校验通过后写回本地配置文件 webdav 段（不写入数据库）。
+// 只提交 enabled 时沿用已保存的挂载范围（兼容只提交开关的旧客户端）
+type WebDAVRequest struct {
+	Enabled   bool   `json:"enabled"`
+	ChannelID int64  `json:"channel_id,omitempty"`
+	Directory string `json:"directory,omitempty"`
+}
+
+// SettingsRequest 系统设置更新请求。
+// 各段均可选：只提交需要更新的段，未提交的段保持原值（兼容旧版只提交 guest 的客户端）
 type SettingsRequest struct {
-	Guest GuestAccessRequest `json:"guest"`
+	Guest  *GuestAccessRequest `json:"guest"`
+	WebDAV *WebDAVRequest      `json:"webdav"`
 }
 
 // FileRequest 文件列表请求

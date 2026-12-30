@@ -45,6 +45,7 @@ func Routers() *gin.Engine {
 	guestRouter := router.RouterGroup.GuestRouter
 	systemRouter := router.RouterGroup.SystemRouter
 	uploadRouter := router.RouterGroup.UploadRouter
+	webdavRouter := router.RouterGroup.WebDAVRouter
 
 	// 跨域中间件，注意顺序：在静态文件之前；仅对同源请求回显 CORS 头
 	Router.Use(middleware.Cors())
@@ -52,6 +53,8 @@ func Routers() *gin.Engine {
 
 	// 通用安全响应头（X-Content-Type-Options、X-Frame-Options、Referrer-Policy 等）
 	Router.Use(middleware.SecurityHeaders())
+	// 限制普通接口请求体大小（分片上传接口在处理器内单独限制为分片上限）
+	Router.Use(middleware.BodyLimit(middleware.DefaultBodyLimit, "/api/upload/chunk"))
 
 	// 静态资源缓存策略：/assets 下带哈希的文件长期缓存，其余入口文件重新验证
 	Router.Use(middleware.StaticCache())
@@ -79,6 +82,9 @@ func Routers() *gin.Engine {
 		fileRouter.InitFileRouter(PrivateGroup)
 		uploadRouter.InitUploadRouter(PrivateGroup)
 	}
+
+	// WebDAV 挂载路由：路径前缀来自配置文件 webdav.prefix（默认 /webdav），不在 /api 前缀下
+	webdavRouter.InitWebDAVRouter(Router)
 
 	// 前端路由处理
 	// 注意：这必须在所有其他路由之后注册

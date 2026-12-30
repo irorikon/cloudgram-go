@@ -3,10 +3,7 @@ package file
 import (
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
-	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +14,7 @@ import (
 	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model"
 	"github.com/irorikon/cloudgram-go/model/response"
+	"github.com/irorikon/cloudgram-go/utils"
 )
 
 // Stream 以流方式输出文件内容
@@ -193,80 +191,14 @@ func resolveChunkSpans(chunks []*model.FileChunk, start, end int64) []chunkSpan 
 	return spans
 }
 
-// streamMimeByExt 常见可预览类型的扩展名兜底。
-// 精简镜像（如 alpine）没有 /etc/mime.types，mime.TypeByExtension 对 mp4/mkv 等会返回空。
-var streamMimeByExt = map[string]string{
-	".mp4":  "video/mp4",
-	".m4v":  "video/x-m4v",
-	".mov":  "video/quicktime",
-	".webm": "video/webm",
-	".mkv":  "video/x-matroska",
-	".avi":  "video/x-msvideo",
-	".ts":   "video/mp2t",
-	".flv":  "video/x-flv",
-	".mp3":  "audio/mpeg",
-	".wav":  "audio/wav",
-	".flac": "audio/flac",
-	".aac":  "audio/aac",
-	".m4a":  "audio/mp4",
-	".ogg":  "audio/ogg",
-	".opus": "audio/ogg",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".png":  "image/png",
-	".gif":  "image/gif",
-	".webp": "image/webp",
-	".bmp":  "image/bmp",
-	".svg":  "image/svg+xml",
-	".avif": "image/avif",
-	".ico":  "image/x-icon",
-	".pdf":  "application/pdf",
-}
-
-// resolveContentType 计算响应的 Content-Type。
-// 数据库里记录的类型为空或通用二进制（上传时浏览器未提供 file.type）时，按扩展名兜底推断，
-// 否则浏览器无法用 <video>/<audio> 播放。
+// resolveContentType 计算响应的 Content-Type（实现位于 utils，供文件流与 WebDAV 共用）
 func resolveContentType(mimeType, fileName string) string {
-	contentType := strings.TrimSpace(strings.Split(mimeType, ";")[0])
-	lower := strings.ToLower(contentType)
-	if lower == "" || lower == "application/octet-stream" || lower == "binary/octet-stream" {
-		ext := strings.ToLower(path.Ext(fileName))
-		if byExt, ok := streamMimeByExt[ext]; ok {
-			return byExt
-		}
-		if byExt := mime.TypeByExtension(ext); byExt != "" {
-			return byExt
-		}
-		return "application/octet-stream"
-	}
-	return contentType
+	return utils.ResolveContentType(mimeType, fileName)
 }
 
-// inlineUnsafeContentTypes 会被浏览器当作可执行文档内联渲染的类型（可能执行脚本）
-var inlineUnsafeContentTypes = map[string]bool{
-	"text/html":                true,
-	"application/xhtml+xml":    true,
-	"image/svg+xml":            true,
-	"text/xml":                 true,
-	"application/xml":          true,
-	"application/javascript":   true,
-	"text/javascript":          true,
-	"application/x-javascript": true,
-	"application/ecmascript":   true,
-	"text/ecmascript":          true,
-}
-
-// mustForceDownload 判断响应类型是否必须强制作为附件下载：
-// HTML / SVG / XML（含 +xml、+html 后缀）与脚本类型若内联返回，可能在本站源下执行脚本
+// mustForceDownload 判断响应类型是否必须强制作为附件下载
 func mustForceDownload(contentType string) bool {
-	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	if mediaType == "" {
-		return false
-	}
-	if inlineUnsafeContentTypes[mediaType] {
-		return true
-	}
-	return strings.HasSuffix(mediaType, "+xml") || strings.HasSuffix(mediaType, "+html")
+	return utils.MustForceDownload(contentType)
 }
 
 // parseRange 解析 Range 请求头（仅处理单个区间），返回起止字节位置（闭区间）
@@ -318,17 +250,7 @@ func parseRange(rangeHeader string, size int64) (int64, int64, bool) {
 	return start, end, true
 }
 
-// contentDisposition 生成兼容中文文件名的 Content-Disposition 响应头
+// contentDisposition 生成兼容中文文件名的 Content-Disposition 响应头（实现位于 utils）
 func contentDisposition(name string, download bool) string {
-	disposition := "inline"
-	if download {
-		disposition = "attachment"
-	}
-	asciiName := strings.Map(func(r rune) rune {
-		if r < 32 || r > 126 || r == '"' || r == '\\' {
-			return '_'
-		}
-		return r
-	}, name)
-	return fmt.Sprintf("%s; filename=\"%s\"; filename*=UTF-8''%s", disposition, asciiName, url.PathEscape(name))
+	return utils.ContentDisposition(name, download)
 }

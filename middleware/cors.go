@@ -15,6 +15,11 @@ import (
 // config.GlobalCorsConfig 白名单并改用 CorsWithConfig。
 func Cors() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// WebDAV 客户端用 OPTIONS 探测服务端 DAV 能力，不能被当成交互式预检请求直接返回 204
+		if config.IsWebDAVPath(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
 		origin := c.Request.Header.Get("Origin")
 		if origin != "" && isSameOrigin(origin, c.Request.Host) {
 			c.Header("Access-Control-Allow-Origin", origin)

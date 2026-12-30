@@ -1,6 +1,7 @@
 package file
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -9,19 +10,46 @@ import (
 	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model/request"
 	"github.com/irorikon/cloudgram-go/model/response"
+	fileSvc "github.com/irorikon/cloudgram-go/service/file"
+)
+
+const (
+	// maxUploadChunkSize 单个上传分片的最大字节数：前端按 10MB 切片，Telegram Bot API 文档上限 20MB
+	maxUploadChunkSize = 20 << 20
+	// maxUploadBodySize 分片上传请求体的上限（文件 + multipart 表单开销）
+	maxUploadBodySize = maxUploadChunkSize + (1 << 20)
+	// maxUploadIDLength 客户端上传会话 ID 的最大长度
+	maxUploadIDLength = 128
 )
 
 type UploadChunkApi struct{}
 
 func (u *UploadChunkApi) UploadChunk(c *gin.Context) {
+	// 限制分片请求体大小，避免超大 multipart 请求占用内存/磁盘
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBodySize)
 	var req request.UploadRequest
 	if err := c.ShouldBind(&req); err != nil {
-		response.FailWithMessage("Request body must be valid From", c)
+		response.FailWithBindError(err, "Request body must be valid Form", c)
 		return
 	}
 
-	if req.ChannelID == 0 || req.ChunkIndex < 0 || req.ChunkSize < 0 || req.File == nil || req.UploadID == "" {
+	if req.ChannelID == 0 || req.ChunkIndex < 0 || req.ChunkSize < 0 || req.TotalChunks <= 0 ||
+		req.ChunkIndex >= req.TotalChunks || req.File == nil || req.UploadID == "" || len(req.UploadID) > maxUploadIDLength {
 		response.FailWithMessage("Invalid request body", c)
+		return
+	}
+	if req.ChunkSize > maxUploadChunkSize {
+		response.FailWithMessage("Chunk too large", c)
+		return
+	}
+	req.FileName = strings.TrimSpace(req.FileName)
+	if err := fileSvc.ValidateFileName(req.FileName); err != nil {
+		response.FailWithMessage("Invalid file name", c)
+		return
+	}
+	// 分片大小必须与实际收到的文件大小一致，防止客户端虚报分片大小
+	if req.File.Size != int64(req.ChunkSize) {
+		response.FailWithMessage("Chunk size mismatch", c)
 		return
 	}
 	channel, err := channelService.GetChannelByID(req.ChannelID)
@@ -81,7 +109,11 @@ func (u *UploadChunkApi) MergeChunks(c *gin.Context) {
 	var req request.MergeChunksRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		logger.SysError(err.Error())
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
+		return
+	}
+	if len(req.UploadID) > maxUploadIDLength {
+		response.FailWithMessage("Invalid upload_id", c)
 		return
 	}
 
@@ -119,12 +151,25 @@ func (u *UploadChunkApi) MergeChunks(c *gin.Context) {
 		return
 	}
 
-	// 分片必须全部上传到同一个目标频道
+	// 分片必须全部上传到同一个目标频道，索引覆盖 0..upload_count-1 且不重复，
+	// 分片大小之和必须等于声明的文件大小
+	var totalSize int64
+	seenIndexes := make(map[int]bool, len(tempChunks))
 	for _, tempChunk := range tempChunks {
 		if tempChunk.ChannelID != req.ChannelID {
 			response.FailWithMessage("Chunks do not belong to the specified channel", c)
 			return
 		}
+		if tempChunk.ChunkIndex < 0 || tempChunk.ChunkIndex >= req.UploadCount || seenIndexes[tempChunk.ChunkIndex] {
+			response.FailWithMessage("Invalid chunk indexes", c)
+			return
+		}
+		seenIndexes[tempChunk.ChunkIndex] = true
+		totalSize += int64(tempChunk.ChunkSize)
+	}
+	if req.Size < 0 || totalSize != req.Size {
+		response.FailWithMessage("File size does not match chunks", c)
+		return
 	}
 
 	file, err := fileService.AddFileInfo(
@@ -160,7 +205,11 @@ func (u *UploadChunkApi) MergeChunks(c *gin.Context) {
 func (u *UploadChunkApi) CleanChunks(c *gin.Context) {
 	var req request.ClearTempChunksRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
+		return
+	}
+	if len(req.UploadID) > maxUploadIDLength {
+		response.FailWithMessage("Invalid upload_id", c)
 		return
 	}
 	tempChunks, err := fileChunkService.GetTempChunkRecordsByUploadID(req.UploadID)
@@ -170,6 +219,11 @@ func (u *UploadChunkApi) CleanChunks(c *gin.Context) {
 	}
 	var msgIDs []int
 	for _, tempChunk := range tempChunks {
+		// 清理前确认临时分片属于请求指定的频道，避免用错误频道 ID 触发 Telegram 删除操作
+		if tempChunk.ChannelID != req.ChannelID {
+			response.FailWithMessage("Chunks do not belong to the specified channel", c)
+			return
+		}
 		msgIDs = append(msgIDs, tempChunk.TelegramMsgID)
 	}
 	// 已清理过（或没有临时分片）时保持幂等成功，避免重复取消上传时报错

@@ -34,7 +34,7 @@ func (ch *ChannelApi) GetChannel(c *gin.Context) {
 func (ch *ChannelApi) CreateChannel(c *gin.Context) {
 	var req request.ChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	if err := utils.Verify(req, utils.ChannelVerify); err != nil {
@@ -53,7 +53,7 @@ func (ch *ChannelApi) CreateChannel(c *gin.Context) {
 func (ch *ChannelApi) UpdateChannelName(c *gin.Context) {
 	var req request.ChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	if err := utils.Verify(req, utils.ChannelVerify); err != nil {
@@ -72,7 +72,7 @@ func (ch *ChannelApi) UpdateChannelName(c *gin.Context) {
 func (ch *ChannelApi) DeleteTGChannel(c *gin.Context) {
 	var req request.ChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	if req.ChannelID == 0 {
@@ -91,7 +91,7 @@ func (ch *ChannelApi) DeleteTGChannel(c *gin.Context) {
 func (ch *ChannelApi) CheckTelegramChannel(c *gin.Context) {
 	var req request.ChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	if req.ChannelID == 0 {

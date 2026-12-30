@@ -332,6 +332,27 @@ func (as *AccountService) UpdateCredentials(username, currentPassword, newUserna
 	return account, nil
 }
 
+// RevokeTokens 递增账户凭据版本，使该账户此前签发的所有登录令牌立即失效（退出登录使用）。
+// 版本写入数据库，服务重启后旧令牌依然无效；尚未落库的启动参数模式无版本可递增，返回 nil
+func (as *AccountService) RevokeTokens(username string) error {
+	account, err := as.GetAccount()
+	if err != nil {
+		return err
+	}
+	if account == nil || account.Username != username {
+		return nil
+	}
+	// 使用数据库原子自增，避免并发刷新/登出时读改写丢失递增导致旧令牌仍然有效
+	result := config.DB.Model(&model.Account{}).
+		Where("id = ? AND username = ?", account.ID, username).
+		UpdateColumn("token_version", gorm.Expr("token_version + 1"))
+	if result.Error != nil {
+		return result.Error
+	}
+	cache.Del(cache.AccountKey())
+	return nil
+}
+
 // IsTokenVersionValid 判断令牌是否仍然有效：账户尚未创建（仅启动参数模式）时全部有效；
 // 修改过用户名或密码后，旧令牌的版本与用户名都会对不上
 func (as *AccountService) IsTokenVersionValid(username string, tokenVersion int) bool {

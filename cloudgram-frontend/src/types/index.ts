@@ -62,16 +62,49 @@ export interface GuestAccessSetting {
   directory_exists: boolean
 }
 
+/** WebDAV 配置（管理端 model/response.WebDAVSetting） */
+export interface WebDAVSetting {
+  enabled: boolean
+  /** 访问路径前缀（配置文件 webdav.prefix，例如 /webdav） */
+  prefix: string
+  username: string
+  /** 仅配置了 WebDAV 专用账户时有值；沿用系统账户时为空字符串 */
+  password: string
+  /** 为 true 表示未配置专用账户，沿用系统账户登录（密码为系统登录密码） */
+  system_account: boolean
+  /** 挂载的频道，0 表示尚未选择频道；挂载范围保存在服务端本地 config.yaml 的 webdav 段 */
+  channel_id?: number
+  channel_name?: string
+  /** 挂载的目录路径，空字符串表示频道根目录 */
+  directory?: string
+  /** 挂载目录的 ID，空字符串表示频道根目录 */
+  directory_id?: string
+  /** 挂载的频道与目录是否仍然有效 */
+  directory_exists?: boolean
+}
+
 /** 系统设置（管理端 model/response.SystemSettings） */
 export interface SystemSettings {
   guest: GuestAccessSetting
+  /** 旧版后端响应不含该字段，使用时需判空 */
+  webdav?: WebDAVSetting
 }
 
-/** 系统设置更新请求（model/request.SettingsRequest） */
+/**
+ * 系统设置更新请求（model/request.SettingsRequest）
+ * 各段均可选：只提交需要更新的段，未提交的段保持原值
+ */
 export interface SystemSettingsPayload {
-  guest: {
+  guest?: {
     enabled: boolean
     channel_id: number
     directory: string
+  }
+  webdav?: {
+    enabled: boolean
+    /** 挂载的频道（0 表示不修改挂载范围，仅保存开关） */
+    channel_id?: number
+    /** 挂载的目录路径，空字符串表示频道根目录 */
+    directory?: string
   }
 }

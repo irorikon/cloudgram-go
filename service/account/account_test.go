@@ -375,6 +375,38 @@ func TestEnsureInitialAccountUsesProvidedCredentials(t *testing.T) {
 	}
 }
 
+func TestRevokeTokensBumpsVersionPersistently(t *testing.T) {
+	setupAccountTestDB(t)
+	svc := AccountApp
+	if err := svc.EnsureAccount("admin", "secret1"); err != nil {
+		t.Fatalf("ensure account: %v", err)
+	}
+	if err := svc.RevokeTokens("admin"); err != nil {
+		t.Fatalf("revoke tokens: %v", err)
+	}
+	if svc.IsTokenVersionValid("admin", 0) {
+		t.Fatalf("old token version must be invalid after revoke")
+	}
+	if !svc.IsTokenVersionValid("admin", 1) {
+		t.Fatalf("new token version must be valid after revoke")
+	}
+	// 版本变化已写入数据库（绕过缓存直接查询）
+	var stored model.Account
+	if err := config.DB.First(&stored).Error; err != nil {
+		t.Fatalf("load account: %v", err)
+	}
+	if stored.TokenVersion != 1 {
+		t.Fatalf("expected persisted token_version 1, got %d", stored.TokenVersion)
+	}
+	// 非当前用户名不应触发递增
+	if err := svc.RevokeTokens("other"); err != nil {
+		t.Fatalf("revoke other: %v", err)
+	}
+	if !svc.IsTokenVersionValid("admin", 1) {
+		t.Fatalf("revoke for another username must not invalidate tokens")
+	}
+}
+
 func TestIsTokenVersionValidWithoutAccount(t *testing.T) {
 	setupAccountTestDB(t)
 	svc := AccountApp

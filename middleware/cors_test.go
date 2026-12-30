@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/irorikon/cloudgram-go/config"
 )
 
 func TestCorsSameOriginOnly(t *testing.T) {
@@ -43,6 +44,28 @@ func TestCorsSameOriginOnly(t *testing.T) {
 				t.Fatalf("期望不下发允许来源，实际 %q", allowOrigin)
 			}
 		})
+	}
+}
+
+func TestCorsLetsWebDAVOptionsReachHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	prev := config.C
+	config.C = config.DefaultConfig()
+	t.Cleanup(func() { config.C = prev })
+
+	engine := gin.New()
+	engine.Use(Cors())
+	handlerCalled := false
+	engine.Any("/webdav/*path", func(c *gin.Context) {
+		handlerCalled = true
+		c.Status(http.StatusOK)
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodOptions, "http://example.com/webdav/", nil)
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !handlerCalled {
+		t.Fatalf("WebDAV 的 OPTIONS 请求应交给处理器处理，实际 code=%d called=%v", recorder.Code, handlerCalled)
 	}
 }
 

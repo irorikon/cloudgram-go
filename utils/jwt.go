@@ -5,6 +5,7 @@ import (
 	"time"
 
 	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/logger"
 	systemReq "github.com/irorikon/cloudgram-go/model/request"
@@ -41,6 +42,7 @@ func (j *JWT) CreateClaims(baseClaims systemReq.BaseClaims) systemReq.CustomClai
 		BufferTime: int64(bf / time.Second), // 缓冲时间（秒）
 		RegisteredClaims: jwt.RegisteredClaims{
 			Audience:  jwt.ClaimStrings{},
+			ID:        uuid.NewString(), // 唯一令牌 ID：即使同一秒刷新也能生成不同令牌，且便于按令牌撤销
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ep)),
 			Issuer:    config.C.JWT.Issuer,

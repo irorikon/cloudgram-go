@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
-	"github.com/irorikon/cloudgram-go/model"
 )
 
 // 缓存键统一在此构造，保证写入与失效使用同一份键名规则。
@@ -52,14 +51,16 @@ func ChannelListKey(one, limited bool) string {
 	return Key("channel", "list", "one", flag)
 }
 
-// GuestAccessKey 访客访问配置缓存键（settings 表中 guest_access 项）
-func GuestAccessKey() string {
-	return Key("setting", model.SettingKeyGuestAccess)
+// GuestScopeKey 访客访问范围缓存键（本地访客配置的频道与目录 + 解析结果）。
+// 访客配置保存在本地配置文件，多个运行环境共用同一 Redis 时按各自的频道与目录区分，互不干扰
+func GuestScopeKey(channelID int64, directory string) string {
+	return Key("guest", "scope", strconv.FormatInt(channelID, 10), directory)
 }
 
-// GuestScopeKey 访客访问范围缓存键（访客配置 + 频道 + 目录解析结果）
-func GuestScopeKey() string {
-	return Key("guest", "scope")
+// WebDAVScopeKey WebDAV 访问范围缓存键（本地 WebDAV 挂载范围 + 解析结果）。
+// 挂载范围保存在本地配置文件，多个运行环境共用同一 Redis 时按各自的频道与目录区分，互不干扰
+func WebDAVScopeKey(channelID int64, directory string) string {
+	return Key("webdav", "scope", strconv.FormatInt(channelID, 10), directory)
 }
 
 // AccountKey 账户缓存键（系统只有一个账户）

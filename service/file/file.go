@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/irorikon/cloudgram-go/cache"
@@ -70,10 +71,14 @@ func isConvertToError(err error) bool {
 }
 
 // invalidateFileListCache 失效目录列表缓存：每个受影响目录分别删除“全部文件”和“仅文件夹”两种视图的缓存。
-// 目录结构变化也会影响访客访问范围（其中包含目录解析结果），这里一并失效
+// 目录结构变化也会影响访客与 WebDAV 的访问范围（其中包含目录解析结果），这里一并失效；
+// 访问范围的缓存键包含本地配置的频道与目录，按当前配置删除对应缓存
 func invalidateFileListCache(channelID int64, parentIDs ...*uuid.UUID) {
-	keys := make([]string, 0, len(parentIDs)*2+1)
-	keys = append(keys, cache.GuestScopeKey())
+	keys := make([]string, 0, len(parentIDs)*2+2)
+	guest := config.GuestAccess()
+	keys = append(keys, cache.GuestScopeKey(guest.ChannelID, guest.Directory))
+	webdavChannelID, webdavDirectory := config.WebDAVScopeSettings()
+	keys = append(keys, cache.WebDAVScopeKey(webdavChannelID, webdavDirectory))
 	for _, parentID := range parentIDs {
 		keys = append(keys,
 			cache.FileListKey(channelID, parentID, false),
@@ -320,12 +325,32 @@ func (f *FileService) GetFilesInfoByName(channelID int64, names []string, parent
 	return files, nil
 }
 
+// ValidateFileName 校验文件/目录名称：不能为空、"."、".."，不能包含路径分隔符或控制字符，
+// 必须是合法 UTF-8 且不超过 255 个字符。用于创建目录、重命名与分片合并
+func ValidateFileName(name string) error {
+	if name == "" || name == "." || name == ".." || !utf8.ValidString(name) {
+		return errors.New("invalid file name")
+	}
+	if utf8.RuneCountInString(name) > 255 {
+		return errors.New("file name too long")
+	}
+	if strings.ContainsAny(name, "/\\") {
+		return errors.New("invalid file name")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("invalid file name")
+		}
+	}
+	return nil
+}
+
 // AddFileInfo 在指定频道下添加文件或目录
 // 会校验频道存在、父目录存在且属于同一频道，并检查同级重名
 func (f *FileService) AddFileInfo(channelID int64, name, mimeType string, parentID *uuid.UUID, isDir bool, size int64) (*model.File, error) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, errors.New("invalid file name")
+	if err := ValidateFileName(name); err != nil {
+		return nil, err
 	}
 	if channelID == 0 {
 		return nil, errors.New("channel_id is required")
@@ -392,8 +417,11 @@ func (f *FileService) UpdateFileInfo(fileID uuid.UUID, fileIDs uuid.UUIDs, actio
 
 func (f *FileService) renameFile(fileID uuid.UUID, newName string) (*model.File, error) {
 	newName = strings.TrimSpace(newName)
-	if newName == "" || fileID == uuid.Nil {
+	if fileID == uuid.Nil {
 		return nil, errors.New("invalid params")
+	}
+	if err := ValidateFileName(newName); err != nil {
+		return nil, err
 	}
 
 	file, err := f.GetFileInfo(fileID)

@@ -31,7 +31,7 @@ func (f *FileChunkApi) QueryDownloadUrl(c *gin.Context) {
 func (f *FileChunkApi) ListChunks(c *gin.Context) {
 	var req request.ChunkRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailWithMessage("Request body must be valid JSON", c)
+		response.FailWithBindError(err, "Request body must be valid JSON", c)
 		return
 	}
 	if req.FileID == "" || strings.TrimSpace(req.FileID) == "" {

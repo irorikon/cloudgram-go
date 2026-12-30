@@ -188,7 +188,9 @@ func TestKeyBuilders(t *testing.T) {
 		{"频道列表", ChannelListKey(false, false), "cloudgram:channel:list:all"},
 		{"单个频道-未限制", ChannelListKey(true, false), "cloudgram:channel:list:one:free"},
 		{"单个频道-已限制", ChannelListKey(true, true), "cloudgram:channel:list:one:limited"},
-		{"访客范围", GuestScopeKey(), "cloudgram:guest:scope"},
+		{"访客范围", GuestScopeKey(-1001, "/资料"), "cloudgram:guest:scope:-1001:/资料"},
+		{"访客范围-频道根目录", GuestScopeKey(-1001, ""), "cloudgram:guest:scope:-1001:"},
+		{"WebDAV 范围", WebDAVScopeKey(-1002, "/共享/子目录"), "cloudgram:webdav:scope:-1002:/共享/子目录"},
 		{"账户", AccountKey(), "cloudgram:account:single"},
 	}
 	for _, tc := range cases {

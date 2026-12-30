@@ -286,7 +286,7 @@ func (f *FileApi) parseUUID(c *gin.Context, uuidStr string, paramName string) (u
 // parseRequest 解析请求体
 func (f *FileApi) parseRequest(c *gin.Context, req *request.FileRequest) bool {
 	if err := c.ShouldBindJSON(req); err != nil {
-		response.FailWithMessage("invalid request body", c)
+		response.FailWithBindError(err, "invalid request body", c)
 		return false
 	}
 	return true

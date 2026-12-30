@@ -37,6 +37,10 @@ func TestDefaultConfig(t *testing.T) {
 	if len(cfg.Server.TrustedProxies) != 0 {
 		t.Fatalf("unexpected trusted proxies default: %v", cfg.Server.TrustedProxies)
 	}
+	if cfg.WebDAV.Enabled || cfg.WebDAV.Prefix != DefaultWebDAVPrefix ||
+		cfg.WebDAV.Username != "" || cfg.WebDAV.Password != "" {
+		t.Fatalf("unexpected webdav defaults: %+v", cfg.WebDAV)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("default config should be valid, got %v", err)
 	}
@@ -257,6 +261,10 @@ func TestWriteDefaultCreatesDocumentedYAML(t *testing.T) {
 	if !strings.Contains(content, "redis:") || !strings.Contains(content, "enabled: false") {
 		t.Fatalf("expected redis section to be disabled by default in generated yaml, got:\n%s", content)
 	}
+	// WebDAV 默认关闭，但配置段应出现在生成的文件中
+	if !strings.Contains(content, "webdav:") || !strings.Contains(content, "prefix: /webdav") {
+		t.Fatalf("expected webdav section in generated yaml, got:\n%s", content)
+	}
 	// 生成的文件应能被重新加载且与默认配置一致
 	cfg, err := Load(path)
 	if err != nil {
@@ -312,5 +320,135 @@ func TestLoadOrCreate(t *testing.T) {
 	}
 	if string(after) != custom {
 		t.Fatalf("existing config should not be overwritten, got:\n%s", after)
+	}
+}
+
+func TestParseWebDAVLegacyConfigDefaultsDisabled(t *testing.T) {
+	// 旧配置文件没有 webdav 段：默认关闭、前缀使用内置默认值，不影响启动
+	cfg, err := Parse([]byte("server:\n  listen: \":5244\"\n"))
+	if err != nil {
+		t.Fatalf("parse legacy config: %v", err)
+	}
+	if cfg.WebDAV.Enabled || cfg.WebDAV.Prefix != DefaultWebDAVPrefix ||
+		cfg.WebDAV.Username != "" || cfg.WebDAV.Password != "" {
+		t.Fatalf("unexpected webdav defaults for legacy config: %+v", cfg.WebDAV)
+	}
+}
+
+func TestParseWebDAVConfig(t *testing.T) {
+	cfg, err := Parse([]byte("webdav:\n  enabled: true\n  prefix: \"/dav/\"\n  username: \"  bob  \"\n  password: \"s3cret\"\n"))
+	if err != nil {
+		t.Fatalf("parse webdav config: %v", err)
+	}
+	if !cfg.WebDAV.Enabled {
+		t.Fatal("expected webdav enabled")
+	}
+	// 前缀归一化：去掉结尾斜杠；用户名去除首尾空白
+	if cfg.WebDAV.Prefix != "/dav" {
+		t.Fatalf("expected normalized prefix /dav, got %q", cfg.WebDAV.Prefix)
+	}
+	if cfg.WebDAV.Username != "bob" || cfg.WebDAV.Password != "s3cret" {
+		t.Fatalf("unexpected webdav credentials: %+v", cfg.WebDAV)
+	}
+}
+
+func TestParseWebDAVInvalid(t *testing.T) {
+	cases := map[string]string{
+		"空前缀":     "webdav:\n  prefix: \"  \"\n",
+		"不以斜杠开头":  "webdav:\n  prefix: dav\n",
+		"根路径":     "webdav:\n  prefix: /\n",
+		"api 前缀":  "webdav:\n  prefix: /api\n",
+		"api 子路径": "webdav:\n  prefix: /api/webdav\n",
+		"assets":  "webdav:\n  prefix: /assets\n",
+		"入口文件":    "webdav:\n  prefix: /index.html\n",
+		"含查询字符":   "webdav:\n  prefix: \"/dav?x=1\"\n",
+		"含空白字符":   "webdav:\n  prefix: \"/my dav\"\n",
+		"消解上级目录":  "webdav:\n  prefix: /dav/../api\n",
+		"只配用户名":   "webdav:\n  username: bob\n",
+		"只配密码":    "webdav:\n  password: s3cret\n",
+		"用户名含冒号":  "webdav:\n  username: \"a:b\"\n  password: s3cret\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(content)); err == nil {
+				t.Fatalf("expected validation error for %s, got nil", name)
+			}
+		})
+	}
+}
+
+func TestNormalizeWebDAVPrefix(t *testing.T) {
+	cases := map[string]string{
+		"/webdav":    "/webdav",
+		"/dav/":      "/dav",
+		"/a//b/":     "/a/b",
+		"/dav/.":     "/dav",
+		"  /dav  ":   "/dav",
+		"/apiary":    "/apiary",  // 只是与保留路径前缀相似，允许
+		"/assets2":   "/assets2", // 只是与保留路径前缀相似，允许
+		"/WebDAV":    "/WebDAV",  // 路径区分大小写，不与保留路径冲突
+		"/dav/files": "/dav/files",
+	}
+	for raw, want := range cases {
+		t.Run(raw, func(t *testing.T) {
+			got, err := normalizeWebDAVPrefix(raw)
+			if err != nil {
+				t.Fatalf("normalizeWebDAVPrefix(%q) error: %v", raw, err)
+			}
+			if got != want {
+				t.Fatalf("normalizeWebDAVPrefix(%q) = %q, want %q", raw, got, want)
+			}
+		})
+	}
+}
+
+func TestNormalizeDirectory(t *testing.T) {
+	cases := map[string]string{
+		"":                 "",
+		"   ":              "",
+		"/":                "",
+		"///":              "",
+		"资料":               "/资料",
+		"/资料/":             "/资料",
+		" /资料/子目录/ ":       "/资料/子目录",
+		"//资料//子目录//":      "/资料/子目录",
+		"\\资料\\公共":         "/资料/公共",
+		"/资料 / 公共":         "/资料/公共",
+		"  /资料//公共/子目录/  ": "/资料/公共/子目录",
+	}
+	for raw, want := range cases {
+		t.Run(raw, func(t *testing.T) {
+			if got := NormalizeDirectory(raw); got != want {
+				t.Fatalf("NormalizeDirectory(%q) = %q, want %q", raw, got, want)
+			}
+		})
+	}
+}
+
+func TestParseGuestAndWebDAVScope(t *testing.T) {
+	cfg, err := Parse([]byte(
+		"webdav:\n  enabled: true\n  channel_id: -1001\n  directory: \" /共享/ \"\n" +
+			"guest:\n  enabled: true\n  channel_id: -1002\n  directory: \"/资料//公共/\"\n",
+	))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	// 访客与 WebDAV 挂载目录统一归一化：以 / 开头、无结尾斜杠
+	if cfg.WebDAV.ChannelID != -1001 || cfg.WebDAV.Directory != "/共享" {
+		t.Fatalf("unexpected webdav scope: %+v", cfg.WebDAV)
+	}
+	if !cfg.Guest.Enabled || cfg.Guest.ChannelID != -1002 || cfg.Guest.Directory != "/资料/公共" {
+		t.Fatalf("unexpected guest config: %+v", cfg.Guest)
+	}
+}
+
+func TestParseGuestLegacyConfigDefaultsDisabled(t *testing.T) {
+	// 旧配置文件没有 guest 段：默认关闭、未选择频道与目录
+	cfg, err := Parse([]byte("server:\n  listen: \":5244\"\n"))
+	if err != nil {
+		t.Fatalf("parse legacy config: %v", err)
+	}
+	if cfg.Guest.Enabled || cfg.Guest.ChannelID != 0 || cfg.Guest.Directory != "" {
+		t.Fatalf("unexpected guest defaults for legacy config: %+v", cfg.Guest)
 	}
 }

@@ -12,6 +12,7 @@ var RouterGroup struct {
 	GuestRouter
 	SystemRouter
 	UploadRouter
+	WebDAVRouter
 }
 
 var (
@@ -23,4 +24,5 @@ var (
 	systemAuthApi  = controller.ApiGroupApp.SystemApiGroup.SystemAuthApi
 	downloadApi    = controller.ApiGroupApp.FileApiGroup.DownloadApi
 	uploadChunkApi = controller.ApiGroupApp.FileApiGroup.UploadChunkApi
+	webdavApi      = controller.ApiGroupApp.WebDAVApiGroup.WebDAVApi
 )
