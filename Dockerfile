@@ -1,4 +1,5 @@
-FROM golang:1.26-alpine AS builder
+# Go 版本需满足 go.mod 的 go 指令要求（当前为 1.27.5，1.27-alpine 会跟随最新的 1.27.x 补丁）
+FROM golang:1.27-alpine AS builder
 
 # 设置工作目录
 WORKDIR /app

@@ -65,7 +65,7 @@ CloudGram-GO 是一个基于 Telegram 频道作为存储后端的网页云盘：
 
 ### 环境要求
 
-- Go **1.26+**（见 `go.mod`）
+- Go **1.27.5+**（见 `go.mod`）
 - Node.js **20.19+ 或 22.12+**（仅构建前端时需要）
 - 一个 Telegram Bot Token（从 @BotFather 获取），并把 Bot 拉入用作存储的频道并赋予发言权限
 - 可选：Redis（仅在启用缓存时需要）
