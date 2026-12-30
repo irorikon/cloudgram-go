@@ -116,7 +116,7 @@ func (f *FileService) listFiles(channelID int64, parentID *uuid.UUID, onlyDirs b
 	}
 
 	build := func(order string) *gorm.DB {
-		query := config.DB.Model(&model.File{}).Where("channel_id = ?", channelID)
+		query := config.DB.Model(&model.File{}).Where("channel_id = ? AND trashed_at IS NULL", channelID)
 		if onlyDirs {
 			query = query.Where("is_dir = ?", true)
 		}
@@ -219,7 +219,8 @@ func (f *FileService) GetFileInfo(fileID uuid.UUID) (*model.File, error) {
 		return cached, nil
 	}
 	var file model.File
-	err := config.DB.First(&file, "id = ?", fileID).Error
+	// 回收站中的文件视为不存在，使其对详情、下载、预览等常规读取路径不可见
+	err := config.DB.Where("id = ? AND trashed_at IS NULL", fileID).First(&file).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errors.New("file not found")
 	}
@@ -238,7 +239,7 @@ func (f *FileService) GetFilesInfo(fileIDs uuid.UUIDs) ([]model.File, error) {
 
 	var files []model.File
 	if err := config.DB.
-		Where("id IN (?)", fileIDs).
+		Where("id IN (?) AND trashed_at IS NULL", fileIDs).
 		Find(&files).Error; err != nil {
 		return nil, fmt.Errorf("failed to query files: %w", err)
 	}
@@ -252,10 +253,11 @@ func (f *FileService) GetFilesInfo(fileIDs uuid.UUIDs) ([]model.File, error) {
 func (f *FileService) GetFileIDRecursively(id uuid.UUID) ([]uuid.UUID, error) {
 	query := `
 		WITH RECURSIVE descendants(id, is_dir) AS (
-			SELECT id, is_dir FROM files WHERE id = ?
+			SELECT id, is_dir FROM files WHERE id = ? AND trashed_at IS NULL
 			UNION ALL
 			SELECT f.id, f.is_dir FROM files f
 			INNER JOIN descendants d ON f.parent_id = d.id
+			WHERE f.trashed_at IS NULL
 		)
 		SELECT id FROM descendants WHERE is_dir = false
 	`
@@ -269,10 +271,11 @@ func (f *FileService) GetFileIDRecursively(id uuid.UUID) ([]uuid.UUID, error) {
 func (f *FileService) GetFileDetailedRecursively(id uuid.UUID) ([]*model.File, error) {
 	query := `
 		WITH RECURSIVE descendants(id, is_dir) AS (
-			SELECT id, is_dir FROM files WHERE id = ?
+			SELECT id, is_dir FROM files WHERE id = ? AND trashed_at IS NULL
 			UNION ALL
 			SELECT f.id, f.is_dir FROM files f
 			INNER JOIN descendants d ON f.parent_id = d.id
+			WHERE f.trashed_at IS NULL
 		)
 		SELECT f.* FROM files f
 		INNER JOIN descendants d ON f.id = d.id
@@ -287,7 +290,7 @@ func (f *FileService) GetFileDetailedRecursively(id uuid.UUID) ([]*model.File, e
 // GetFileInfoByName 根据文件名、所属频道和父目录查询文件
 func (f *FileService) GetFileInfoByName(channelID int64, name string, parentID *uuid.UUID) (*model.File, error) {
 	var file model.File
-	query := config.DB.Where("name = ? AND channel_id = ?", name, channelID)
+	query := config.DB.Where("name = ? AND channel_id = ? AND trashed_at IS NULL", name, channelID)
 
 	// 处理父ID为nil的情况
 	if parentID == nil {
@@ -310,7 +313,7 @@ func (f *FileService) GetFilesInfoByName(channelID int64, names []string, parent
 	}
 
 	var files []model.File
-	query := config.DB.Where("name IN ? AND channel_id = ?", names, channelID)
+	query := config.DB.Where("name IN ? AND channel_id = ? AND trashed_at IS NULL", names, channelID)
 
 	if parentID == nil {
 		query = query.Where("parent_id IS NULL")
@@ -585,7 +588,8 @@ func (f *FileService) isDescendant(ancestor, descendant uuid.UUID) (bool, error)
 	return exists, err
 }
 
-// DeleteFile 删除文件及其分片信息
+// DeleteFile 彻底删除文件及其分片信息（不经过回收站，供回收站彻底删除等底层路径使用）
+// 常规的“删除”操作请使用 TrashFile 移入回收站。
 func (f *FileService) DeleteFile(fileID uuid.UUID, recursive bool) error {
 	if fileID == uuid.Nil {
 		return errors.New("invalid file id")

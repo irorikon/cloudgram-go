@@ -3,7 +3,6 @@ package file
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/irorikon/cloudgram-go/config"
 	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model/request"
 	"github.com/irorikon/cloudgram-go/model/response"
@@ -221,7 +220,7 @@ func (f *FileApi) UpdateFile(c *gin.Context) {
 	response.OKWithData(updatedFile, c)
 }
 
-// DeleteFile 删除文件
+// DeleteFile 将文件或目录移入回收站（可在回收站中恢复，或彻底删除时同时删除 Telegram 消息）
 func (f *FileApi) DeleteFile(c *gin.Context) {
 	var req request.FileRequest
 	if !f.parseRequest(c, &req) {
@@ -233,39 +232,16 @@ func (f *FileApi) DeleteFile(c *gin.Context) {
 		return
 	}
 
+	// 移入回收站不会删除 Telegram 中的分片消息，delete_with_tg 只在回收站彻底删除时生效
 	if req.DeleteWithTG {
-		fileIDs, err := fileService.GetFileIDRecursively(fileID)
-		if err != nil {
-			response.FailWithMessage(err.Error(), c)
-			return
-		}
-		if len(fileIDs) > 0 {
-			fileChunks, err := fileChunkService.GetFileChunksByFileIDs(fileIDs)
-			if err != nil {
-				response.FailWithMessage(err.Error(), c)
-				return
-			}
-			// 按频道分组消息ID
-			channelToMsgIDs := make(map[int64][]int)
-			for _, fileChunk := range fileChunks {
-				channelToMsgIDs[fileChunk.ChannelID] = append(channelToMsgIDs[fileChunk.ChannelID], fileChunk.TelegramMsgID)
-			}
-			// 对每个频道，分批删除消息（每批最多100个）
-			for channelID, msgIDs := range channelToMsgIDs {
-				for i := 0; i < len(msgIDs); i += 100 {
-					end := min(i+100, len(msgIDs))
-					logger.SysLogF("Deleting Telegram files for channel %d and msg IDs: %v", channelID, msgIDs[i:end])
-					telegramService.DeleteTelegramFiles(c, config.TeleBot, channelID, msgIDs[i:end])
-				}
-			}
-		}
+		logger.SysLog("file delete request ignored delete_with_tg: moving to trash keeps Telegram messages")
 	}
-	err := fileService.DeleteFile(fileID, req.Recursive)
+	trashedCount, err := fileService.TrashFile(fileID, req.Recursive)
 	if err != nil {
 		response.FailWithMessage(err.Error(), c)
 		return
 	}
-	response.OKWithData(true, c)
+	response.OKWithData(gin.H{"trashed_count": trashedCount}, c)
 }
 
 // parseUUID 解析UUID参数

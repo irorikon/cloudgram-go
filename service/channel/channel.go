@@ -80,14 +80,20 @@ func (cs *ChannelService) GetChannelByID(channelId int64) (*model.Channel, error
 }
 
 // DeleteTGChannel 删除Telegram频道
-// 频道下仍有文件时拒绝删除，避免文件记录变成无主数据
+// 频道下仍有文件（含回收站中的文件）时拒绝删除，避免文件记录变成无主数据
 func (cs *ChannelService) DeleteTGChannel(channelId int64) error {
-	var fileCount int64
-	if err := config.DB.Model(&model.File{}).Where("channel_id = ?", channelId).Count(&fileCount).Error; err != nil {
+	var activeCount, trashedCount int64
+	if err := config.DB.Model(&model.File{}).Where("channel_id = ? AND trashed_at IS NULL", channelId).Count(&activeCount).Error; err != nil {
 		return err
 	}
-	if fileCount > 0 {
+	if err := config.DB.Model(&model.File{}).Where("channel_id = ? AND trashed_at IS NOT NULL", channelId).Count(&trashedCount).Error; err != nil {
+		return err
+	}
+	if activeCount > 0 {
 		return errors.New("该频道下仍有文件，请先清空文件后再删除频道")
+	}
+	if trashedCount > 0 {
+		return errors.New("该频道回收站中仍有文件，请先清空回收站后再删除频道")
 	}
 
 	result := config.DB.Where("channel_id = ?", channelId).Delete(&model.Channel{})

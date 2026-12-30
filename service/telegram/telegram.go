@@ -239,6 +239,138 @@ func (t *TelegramBotService) DeleteTelegramFiles(ctx context.Context, bot *teleg
 	return
 }
 
+// TelegramDeleteWindow Telegram Bot API 只能删除发送时间在 48 小时内的消息，
+// 超出窗口的历史消息（例如较早上传的文件分片）无法通过 Bot 删除。
+const TelegramDeleteWindow = 48 * time.Hour
+
+// TelegramMessage 待删除的 Telegram 消息及其发送时间
+type TelegramMessage struct {
+	MessageID int
+	SentAt    time.Time
+}
+
+// TelegramDeleteResult 删除 Telegram 消息的结果统计
+type TelegramDeleteResult struct {
+	Requested int      `json:"requested"`
+	Deleted   int      `json:"deleted"`
+	Skipped   int      `json:"skipped"`
+	Failed    int      `json:"failed"`
+	Errors    []string `json:"errors,omitempty"`
+}
+
+// Merge 合并多次删除操作的统计结果
+func (r *TelegramDeleteResult) Merge(other TelegramDeleteResult) {
+	r.Requested += other.Requested
+	r.Deleted += other.Deleted
+	r.Skipped += other.Skipped
+	r.Failed += other.Failed
+	for _, msg := range other.Errors {
+		r.addError(msg)
+	}
+}
+
+// addError 记录去重后的错误信息（最多保留 3 条，避免响应体过大）
+func (r *TelegramDeleteResult) addError(msg string) {
+	if msg == "" {
+		return
+	}
+	for _, existing := range r.Errors {
+		if existing == msg {
+			return
+		}
+	}
+	if len(r.Errors) >= 3 {
+		return
+	}
+	r.Errors = append(r.Errors, msg)
+}
+
+// classifyTelegramDeleteError 判断单条删除失败的原因：消息已不存在、超过 48 小时窗口无法删除，或其它错误
+func classifyTelegramDeleteError(err error) (alreadyGone bool, tooOld bool) {
+	if err == nil {
+		return false, false
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "message to delete not found"):
+		return true, false
+	case strings.Contains(msg, "message_id_invalid"),
+		strings.Contains(msg, "message can't be deleted"),
+		strings.Contains(msg, "message can't be deleted for everyone"):
+		return false, true
+	}
+	return false, false
+}
+
+// DeleteTelegramMessages 删除一组 Telegram 消息，兼容 Bot API 的 48 小时删除窗口。
+// 发送时间早于 now-48h 的消息本地直接跳过（Skipped），不计为失败；
+// 批量接口失败时逐条重试并区分“已不存在 / 超过窗口 / 其它失败”，由调用方决定如何向用户提示。
+func (t *TelegramBotService) DeleteTelegramMessages(ctx context.Context, bot *telego.Bot, chatID int64, messages []TelegramMessage, now time.Time) TelegramDeleteResult {
+	result := TelegramDeleteResult{Requested: len(messages)}
+	if len(messages) == 0 {
+		return result
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if err := ensureBot(bot); err != nil {
+		result.Failed = len(messages)
+		result.addError(err.Error())
+		return result
+	}
+	if chatID == 0 {
+		result.Failed = len(messages)
+		result.addError("chatID is required")
+		return result
+	}
+
+	cutoff := now.Add(-TelegramDeleteWindow)
+	eligible := make([]int, 0, len(messages))
+	for _, message := range messages {
+		// 超过 48 小时的消息 Bot 无法删除，本地先行跳过，避免无效请求
+		if message.MessageID == 0 || (!message.SentAt.IsZero() && !message.SentAt.After(cutoff)) {
+			result.Skipped++
+			continue
+		}
+		eligible = append(eligible, message.MessageID)
+	}
+
+	for i := 0; i < len(eligible); i += 100 {
+		batch := eligible[i:min(i+100, len(eligible))]
+		err := bot.DeleteMessages(ctx, &telego.DeleteMessagesParams{
+			ChatID:     tu.ID(chatID),
+			MessageIDs: batch,
+		})
+		if err == nil {
+			result.Deleted += len(batch)
+			continue
+		}
+		// 批量接口失败时逐条重试：消息已不存在或已超窗口（如服务端时钟偏差）不应计为失败
+		for _, messageID := range batch {
+			singleErr := bot.DeleteMessage(ctx, &telego.DeleteMessageParams{
+				ChatID:    tu.ID(chatID),
+				MessageID: messageID,
+			})
+			if singleErr == nil {
+				result.Deleted++
+				continue
+			}
+			gone, tooOld := classifyTelegramDeleteError(singleErr)
+			switch {
+			case gone:
+				// 消息已不存在（例如已被手动删除），视为删除成功
+				result.Deleted++
+			case tooOld:
+				result.Skipped++
+			default:
+				result.Failed++
+				result.addError(singleErr.Error())
+			}
+		}
+	}
+	return result
+}
+
 // streamHTTPClient 用于流式下载 Telegram 文件（不设置整体超时，避免大文件传输被中断）
 var streamHTTPClient = &http.Client{
 	Transport: &http.Transport{

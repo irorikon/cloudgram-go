@@ -3,6 +3,7 @@ package file
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/irorikon/cloudgram-go/logger"
 	"github.com/irorikon/cloudgram-go/model/request"
 	"github.com/irorikon/cloudgram-go/model/response"
+	"github.com/irorikon/cloudgram-go/service/telegram"
 	fileSvc "github.com/irorikon/cloudgram-go/service/file"
 )
 
@@ -217,20 +219,24 @@ func (u *UploadChunkApi) CleanChunks(c *gin.Context) {
 		response.FailWithMessage(err.Error(), c)
 		return
 	}
-	var msgIDs []int
+	var messages []telegram.TelegramMessage
 	for _, tempChunk := range tempChunks {
 		// 清理前确认临时分片属于请求指定的频道，避免用错误频道 ID 触发 Telegram 删除操作
 		if tempChunk.ChannelID != req.ChannelID {
 			response.FailWithMessage("Chunks do not belong to the specified channel", c)
 			return
 		}
-		msgIDs = append(msgIDs, tempChunk.TelegramMsgID)
+		messages = append(messages, telegram.TelegramMessage{
+			MessageID: tempChunk.TelegramMsgID,
+			SentAt:    tempChunk.CreatedAt,
+		})
 	}
-	// 已清理过（或没有临时分片）时保持幂等成功，避免重复取消上传时报错
-	if len(msgIDs) > 0 {
-		if err := telegramService.DeleteTelegramFiles(c, config.TeleBot, req.ChannelID, msgIDs); err != nil {
-			response.FailWithMessage(err.Error(), c)
-			return
+	// 已清理过（或没有临时分片）时保持幂等成功，避免重复取消上传时报错。
+	// 超过 Bot 48 小时删除窗口的临时分片消息无法删除，此时只记录日志，不影响本地记录清理。
+	if len(messages) > 0 {
+		report := telegramService.DeleteTelegramMessages(c, config.TeleBot, req.ChannelID, messages, time.Now())
+		if report.Skipped > 0 || report.Failed > 0 {
+			logger.SysLogF("清理临时分片时部分 Telegram 消息未删除（超过 48 小时 %d 条，失败 %d 条）: %v", report.Skipped, report.Failed, report.Errors)
 		}
 	}
 	if _, err := fileChunkService.DeleteTempChunkRecordsByUploadID(req.UploadID); err != nil {

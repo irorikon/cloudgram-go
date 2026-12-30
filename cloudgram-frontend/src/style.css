@@ -40,8 +40,14 @@
 
     color-scheme: dark;
 
-    /* 应用 Logo（Telegram 品牌蓝）：暗色模式用提亮蓝保证对比度，亮色模式回落到标准蓝 */
-    --brand-logo: #54a9eb;
+    /* 应用 Logo 配色：暗色模式改用低亮度深蓝底，并加一圈细描边，避免品牌蓝在深色页面上过于刺眼 */
+    --brand-logo: #2f8fba;
+    --logo-bg-start: #2b82aa;
+    --logo-bg-end: #14506c;
+    --logo-ring: rgba(255, 255, 255, 0.12);
+    --logo-plane: #eef6fc;
+    --logo-plane-soft: #a9c7d9;
+    --logo-plane-shade: #89aec2;
   }
 
   /* 亮色模式：由 <html data-theme="light"> 控制，默认主题跟随设备系统外观 */
@@ -72,8 +78,14 @@
 
     color-scheme: light;
 
-    /* 应用 Logo（Telegram 品牌蓝）：亮色模式使用标准蓝 */
-    --brand-logo: #229ed9;
+    /* 应用 Logo 配色：亮色模式保持原始图标配色（#37aee2 纯色底），描边全透明 */
+    --brand-logo: #37aee2;
+    --logo-bg-start: #37aee2;
+    --logo-bg-end: #37aee2;
+    --logo-ring: rgba(255, 255, 255, 0);
+    --logo-plane: #f6fbfe;
+    --logo-plane-soft: #c8daea;
+    --logo-plane-shade: #a9c9dd;
   }
 
   html,
@@ -177,6 +189,8 @@
 
   .app-logo {
     color: var(--brand-logo);
+    /* 轻微投影提升立体感，不使用白色外圈，避免边缘漏光 */
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
   }
 
   /* 页面主内容容器：限制超宽屏下的最大宽度并居中，页头 / 工具栏 / 列表 / 页脚共用同一条左右边界 */

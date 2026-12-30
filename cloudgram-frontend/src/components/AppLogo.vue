@@ -1,17 +1,43 @@
 <template>
-  <!-- Telegram 图标路径来自 Simple Icons (https://simpleicons.org)，CC0 1.0 许可 -->
+  <!-- 纯矢量品牌标识：圆角方块 + 三片式纸飞机，边缘平滑无白底外露，明暗主题各自取色 -->
   <svg
     class="app-logo"
     xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
+    viewBox="0 0 512 512"
     role="img"
     aria-label="CloudGram"
+    shape-rendering="geometricPrecision"
   >
-    <!-- 白色圆底：透过圆盘镂空的纸飞机露出，使 Logo 在亮/暗背景下都呈现“蓝底白飞机” -->
-    <circle cx="12" cy="12" r="11.95" fill="#ffffff" />
+    <defs>
+      <linearGradient id="cg-logo-bg" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+        <stop offset="0" style="stop-color: var(--logo-bg-start)" />
+        <stop offset="1" style="stop-color: var(--logo-bg-end)" />
+      </linearGradient>
+    </defs>
+
+    <!-- 圆角底：亮色模式为原始品牌蓝 #37aee2 纯色，暗色模式换成低亮度深蓝渐变，避免在深色页面上过亮突兀 -->
+    <rect x="0" y="0" width="512" height="512" rx="76.8" fill="url(#cg-logo-bg)" />
+    <!-- 内侧细描边：暗色模式把图标边缘从深色背景里分离出来，亮色模式为全透明 -->
+    <rect
+      x="6"
+      y="6"
+      width="500"
+      height="500"
+      rx="72"
+      fill="none"
+      style="stroke: var(--logo-ring)"
+      stroke-width="12"
+    />
+
+    <!-- 纸飞机上翼折边 -->
+    <path style="fill: var(--logo-plane-soft)" d="M199 404c-11 0-10-4-13-14l-32-105 245-144" />
+    <!-- 纸飞机底部暗面 -->
+    <path style="fill: var(--logo-plane-shade)" d="M199 404c7 0 11-4 16-8l45-43-56-34" />
+    <!-- 纸飞机主体 -->
     <path
-      fill="currentColor"
-      d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"
+      style="fill: var(--logo-plane)"
+      d="M204 319l135 99c14 9 26 4 30-14l55-258c5-22-9-32-24-25L79 245c-21 8-21 21-4 26l83 26 190-121c9-5 17-3 11 3"
     />
   </svg>
 </template>
+

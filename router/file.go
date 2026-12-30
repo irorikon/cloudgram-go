@@ -20,5 +20,9 @@ func (f *FileRouter) InitFileRouter(Router *gin.RouterGroup) {
 		fileRouter.POST("create", fileApi.CreateDir)
 		fileRouter.POST("update", fileApi.UpdateFile)
 		fileRouter.POST("delete", fileApi.DeleteFile)
+		fileRouter.POST("trash/list", fileApi.ListTrash)
+		fileRouter.POST("trash/restore", fileApi.RestoreTrash)
+		fileRouter.POST("trash/delete", fileApi.DeleteTrash)
+		fileRouter.POST("trash/clear", fileApi.ClearTrash)
 	}
 }

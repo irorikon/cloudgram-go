@@ -43,8 +43,10 @@
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto">
-        <div class="app-container px-3 py-3 sm:px-4">
-          <div class="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+        <div class="app-container flex min-h-full flex-col px-3 py-3 sm:px-4">
+          <div
+            class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+          >
             <FileList
               v-model:selected-ids="selectedIds"
               v-model:sort-key="sortKey"

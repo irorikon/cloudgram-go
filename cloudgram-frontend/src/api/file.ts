@@ -1,7 +1,7 @@
 import { request } from '@/utils/request'
 import { guestGetFileDetail, guestListFiles } from '@/api/guest'
 import { isGuestBrowsing } from '@/store/guest'
-import type { FileItem } from '@/types'
+import type { FileItem, TrashPurgeResult } from '@/types'
 
 /** 根据文件 ID 获取文件详情（访客模式下走访客只读接口） */
 export function getFileById(fileId: string) {
@@ -58,6 +58,32 @@ export function moveFiles(fileIds: string[], newParentId: string | null) {
     active: 'move',
     ids: fileIds,
     parent_id: newParentId ?? '',
+  })
+}
+
+/** 获取指定频道回收站中的顶层条目 */
+export function getTrashList(channelId: number) {
+  return request.post<FileItem[]>('file/trash/list', { channel_id: channelId })
+}
+
+/** 从回收站恢复条目（目录会连同子项整组恢复） */
+export function restoreTrashFile(fileId: string) {
+  return request.post<FileItem>('file/trash/restore', { id: fileId })
+}
+
+/** 彻底删除回收站中的条目（含其子项，不可恢复），可选同时删除 Telegram 分片消息 */
+export function purgeTrashFile(fileId: string, deleteWithTg = false) {
+  return request.post<TrashPurgeResult>('file/trash/delete', {
+    id: fileId,
+    delete_with_tg: deleteWithTg,
+  })
+}
+
+/** 清空回收站 */
+export function clearTrash(channelId: number, deleteWithTg = false) {
+  return request.post<TrashPurgeResult>('file/trash/clear', {
+    channel_id: channelId,
+    delete_with_tg: deleteWithTg,
   })
 }
 

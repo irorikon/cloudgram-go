@@ -1,5 +1,5 @@
 <template>
-  <div class="flex flex-col">
+  <div class="flex min-h-0 flex-1 flex-col">
     <!-- 多选操作条 -->
     <div
       v-if="selectedIds.length > 0"
@@ -81,7 +81,7 @@
 
     <div
       v-else-if="error"
-      class="flex flex-col items-center justify-center gap-3 px-4 py-14 text-center"
+      class="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-14 text-center"
     >
       <TriangleAlert :size="26" class="text-[var(--danger)]" />
       <div class="text-xs text-[var(--danger)]">{{ error }}</div>
@@ -93,7 +93,7 @@
 
     <div
       v-else-if="files.length === 0"
-      class="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center"
+      class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-16 text-center"
     >
       <FolderOpen :size="34" class="text-[var(--text-muted)] opacity-60" />
       <p class="text-xs text-[var(--text-secondary)]">当前目录为空</p>

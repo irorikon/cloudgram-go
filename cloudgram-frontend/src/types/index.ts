@@ -6,9 +6,32 @@ export interface FileItem {
   is_dir: boolean
   size: number
   mime_type?: string
+  /** 回收站标记：仅回收站条目会返回该字段 */
+  trashed_at?: string
+  /** 回收站分组：同批移入的目录及其子项共享同一个分组 */
+  trash_group_id?: string
   CreatedAt: string
   UpdatedAt: string
 }
+
+/** Telegram 消息删除结果（回收站彻底删除分片消息时返回） */
+export interface TelegramDeleteResult {
+  requested: number
+  deleted: number
+  /** 超过 Bot 48 小时删除窗口、无法删除而跳过的消息数 */
+  skipped: number
+  failed: number
+  errors?: string[]
+}
+
+/** 回收站彻底删除 / 清空结果 */
+export interface TrashPurgeResult {
+  /** 实际彻底删除的记录数（包含目录的子项） */
+  deleted_files: number
+  /** 未勾选「同时删除 Telegram 分片」时为 null */
+  telegram: TelegramDeleteResult | null
+}
+
 
 export interface FileChunk {
   id: number
