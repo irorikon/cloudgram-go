@@ -22,7 +22,7 @@
 
         <p class="mt-5 text-xs leading-relaxed text-[var(--text-secondary)]">
           CloudGram 将文件切分为多个分片，加密传输到你的 Telegram 私有频道中保存。<br />
-          前端基于 Vue 3 + Vite + Tailwind CSS 构建，支持在线预览图片、视频、音频、PDF、Markdown 与代码文件。
+          前端基于 Vue 3 + Vite + Tailwind CSS 构建，支持在线预览图片、视频、音频、PDF、Markdown、代码高亮、JSON、CSV/TSV、字幕时间轴、Word / Excel / PPTX、EPUB 电子书与字体文件；压缩包不提供在线预览，可直接下载。
         </p>
 
         <div class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -72,6 +72,6 @@ const features = [
   { icon: HardDrive, title: '无限容量', desc: '文件分片存储于 Telegram 频道，容量只取决于 Telegram 的限制。' },
   { icon: Zap, title: '断点续传', desc: '大文件按分片上传，失败自动重试，支持 Range 的流式下载与在线播放。' },
   { icon: FolderTree, title: '目录管理', desc: '支持文件夹创建、重命名、移动、批量删除与打包下载。' },
-  { icon: BookOpen, title: '在线预览', desc: '图片、视频、音频、PDF、Markdown 与代码文件均可直接在浏览器中查看。' },
+  { icon: BookOpen, title: '在线预览', desc: '图片、音视频、PDF、Markdown、代码高亮、JSON/CSV、字幕、Office 文档、EPUB 与字体可直接在浏览器中查看；压缩包请直接下载。' },
 ]
 </script>

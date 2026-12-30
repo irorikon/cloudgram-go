@@ -7,8 +7,8 @@
         @mousedown.self="onBackdrop"
       >
         <div
-          class="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] shadow-2xl shadow-black/60"
-          :class="widthClass"
+          class="flex max-h-[90vh] flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface)] shadow-2xl shadow-black/60"
+          :class="[size === 'auto' ? 'w-fit' : 'w-full', widthClass]"
         >
           <header class="flex items-start gap-3 border-b border-[var(--border)] px-4 py-3">
             <div class="min-w-0 flex-1">
@@ -53,7 +53,7 @@ const props = withDefaults(
     modelValue: boolean
     title: string
     subtitle?: string
-    size?: 'sm' | 'md' | 'lg' | 'xl' | 'full'
+    size?: 'sm' | 'md' | 'lg' | 'xl' | 'full' | 'auto'
     closeOnBackdrop?: boolean
   }>(),
   {
@@ -74,6 +74,7 @@ const sizeMap: Record<NonNullable<typeof props.size>, string> = {
   lg: 'max-w-lg',
   xl: 'max-w-2xl',
   full: 'max-w-[min(1100px,94vw)]',
+  auto: 'min-w-[min(100%,18rem)] max-w-[min(1100px,94vw)]',
 }
 
 const widthClass = computed(() => sizeMap[props.size ?? 'md'])

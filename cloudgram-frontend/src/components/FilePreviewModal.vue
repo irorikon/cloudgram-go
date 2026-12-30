@@ -3,9 +3,9 @@
     v-model="open"
     :title="file?.name || '文件预览'"
     :subtitle="subtitle"
-    size="full"
+    size="auto"
   >
-    <div class="flex min-h-[220px] flex-col">
+    <div class="flex min-h-[220px] flex-col" :class="contentWidthClass">
       <div
         v-if="loading"
         class="flex flex-1 items-center justify-center gap-2 py-16 text-xs text-[var(--text-muted)]"
@@ -21,7 +21,7 @@
         <TriangleAlert :size="26" class="text-[var(--danger)]" />
         <p class="max-w-sm text-xs break-words text-[var(--danger)]">{{ error }}</p>
         <div class="flex items-center gap-2">
-          <button type="button" class="btn-secondary" @click="load">
+          <button v-if="kind !== 'none'" type="button" class="btn-secondary" @click="load">
             <RefreshCw :size="13" />
             重试
           </button>
@@ -111,19 +111,45 @@
         class="h-[72vh] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-low)]"
       />
 
-      <div
+      <MarkdownPreview
         v-else-if="kind === 'markdown'"
-        class="markdown-body max-w-none rounded-lg border border-[var(--border)] bg-[var(--surface-low)] px-5 py-4"
-        v-html="markdownHtml"
+        :content="textContent"
+        :file-name="file?.name"
       />
 
-      <pre
-        v-else-if="kind === 'text' || kind === 'code'"
-        class="max-h-[72vh] overflow-auto rounded-lg border border-[var(--border)] bg-[var(--surface-low)] p-3 font-mono text-[11px] leading-relaxed whitespace-pre text-[var(--text-primary)]"
-      ><code>{{ textContent }}</code></pre>
+      <JsonPreview
+        v-else-if="kind === 'json'"
+        :content="textContent"
+        :file-name="file?.name"
+      />
+
+      <CsvPreview
+        v-else-if="kind === 'csv'"
+        :content="textContent"
+        :file-name="file?.name"
+      />
+
+      <SubtitlePreview
+        v-else-if="kind === 'subtitle'"
+        :content="textContent"
+        :file-name="file?.name"
+      />
+
+      <CodePreview
+        v-else-if="kind === 'code' || kind === 'text'"
+        :content="textContent"
+        :file-name="file?.name"
+        :plain="kind === 'text'"
+      />
+
+      <DocxPreview v-else-if="file && kind === 'docx'" :file="file" />
+      <SpreadsheetPreview v-else-if="file && kind === 'spreadsheet'" :file="file" />
+      <PresentationPreview v-else-if="file && kind === 'presentation'" :file="file" />
+      <FontPreview v-else-if="file && kind === 'font'" :file="file" />
+      <EpubPreview v-else-if="file && kind === 'epub'" :file="file" />
 
       <p v-if="truncated" class="mt-2 text-[11px] text-[var(--warning)]">
-        内容较长，仅预览了前 {{ formatSize(MAX_TEXT_BYTES) }}，完整内容请下载查看。
+        内容较长，仅预览了前 {{ formatSize(MAX_TEXT_PREVIEW_BYTES) }}，完整内容请下载查看。
       </p>
     </div>
 
@@ -152,7 +178,6 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { marked } from 'marked'
 import {
   AudioLines,
   Download,
@@ -162,14 +187,23 @@ import {
   TriangleAlert,
 } from 'lucide-vue-next'
 import BaseModal from '@/components/BaseModal.vue'
+import CodePreview from '@/components/preview/CodePreview.vue'
+import CsvPreview from '@/components/preview/CsvPreview.vue'
+import DocxPreview from '@/components/preview/DocxPreview.vue'
+import EpubPreview from '@/components/preview/EpubPreview.vue'
+import FontPreview from '@/components/preview/FontPreview.vue'
+import JsonPreview from '@/components/preview/JsonPreview.vue'
+import MarkdownPreview from '@/components/preview/MarkdownPreview.vue'
+import PresentationPreview from '@/components/preview/PresentationPreview.vue'
+import SpreadsheetPreview from '@/components/preview/SpreadsheetPreview.vue'
+import SubtitlePreview from '@/components/preview/SubtitlePreview.vue'
 import { fetchFileText } from '@/api/file'
 import type { FileItem } from '@/types'
 import { downloadFile, streamUrl } from '@/utils/download'
-import { resolveFileKind } from '@/utils/fileType'
+import { resolveFileKind, type PreviewKind } from '@/utils/fileType'
 import { formatDate, formatSize } from '@/utils/format'
+import { MAX_TEXT_PREVIEW_BYTES } from '@/utils/preview'
 import { errorMessage } from '@/utils/toast'
-
-const MAX_TEXT_BYTES = 512 * 1024
 
 const open = defineModel<boolean>({ required: true })
 
@@ -183,21 +217,50 @@ const textContent = ref('')
 
 let requestToken = 0
 
-const kind = computed(() => {
+const kind = computed<PreviewKind>(() => {
   const file = props.file
   if (!file) {
-    return 'none' as const
+    return 'none'
   }
   return resolveFileKind(file.is_dir, file.name, file.mime_type).preview
 })
 
-const isTextLike = computed(
-  () => kind.value === 'text' || kind.value === 'code' || kind.value === 'markdown'
-)
+const TEXT_PREVIEW_KINDS: PreviewKind[] = [
+  'markdown',
+  'json',
+  'csv',
+  'subtitle',
+  'code',
+  'text',
+]
+
+const isTextLike = computed(() => TEXT_PREVIEW_KINDS.includes(kind.value))
 
 const isStreamable = computed(
   () => kind.value === 'image' || kind.value === 'video' || kind.value === 'audio' || kind.value === 'pdf'
 )
+
+/**
+ * 预览框宽度随内容自适应：图片 / 音频 / 不支持提示按内容收缩，
+ * 复杂预览保留一个响应式最小宽度，内容更宽时仍可在最大宽度内继续撑开。
+ */
+const CONTENT_MIN_WIDTH: Partial<Record<PreviewKind, string>> = {
+  markdown: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  json: 'min-w-[min(40rem,calc(94vw-2rem))]',
+  csv: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  subtitle: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  code: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  text: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  video: 'min-w-[min(56rem,calc(94vw-2rem))]',
+  pdf: 'min-w-[min(56rem,calc(94vw-2rem))]',
+  docx: 'min-w-[min(56rem,calc(94vw-2rem))]',
+  spreadsheet: 'min-w-[min(56rem,calc(94vw-2rem))]',
+  presentation: 'min-w-[min(56rem,calc(94vw-2rem))]',
+  epub: 'min-w-[min(42rem,calc(94vw-2rem))]',
+  font: 'min-w-[min(42rem,calc(94vw-2rem))]',
+}
+
+const contentWidthClass = computed(() => (error.value ? '' : (CONTENT_MIN_WIDTH[kind.value] ?? '')))
 
 const streamSrc = computed(() => (props.file ? streamUrl(props.file.id) : ''))
 
@@ -292,7 +355,9 @@ function retryVideo() {
   videoAttempt.value += 1
 }
 
-const truncated = computed(() => textContent.value.length >= MAX_TEXT_BYTES)
+const truncated = computed(
+  () => isTextLike.value && (props.file?.size ?? 0) > MAX_TEXT_PREVIEW_BYTES
+)
 
 const subtitle = computed(() => {
   const file = props.file
@@ -310,34 +375,7 @@ const footerInfo = computed(() => {
   return `大小 ${formatSize(file.size)} · 修改于 ${formatDate(file.UpdatedAt || file.CreatedAt)}`
 })
 
-/** 简单清洗 marked 生成的 HTML，阻断脚本注入 */
-function sanitizeHtml(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('script, style, iframe, object, embed, link, meta, form').forEach((el) => el.remove())
-  doc.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase()
-      const value = attr.value.trim()
-      if (name.startsWith('on')) {
-        el.removeAttribute(attr.name)
-      } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && /^\s*javascript:/i.test(value)) {
-        el.removeAttribute(attr.name)
-      }
-    }
-  })
-  return doc.body.innerHTML
-}
 
-const markdownHtml = computed(() => {
-  if (kind.value !== 'markdown' || !textContent.value) {
-    return ''
-  }
-  try {
-    return sanitizeHtml(marked.parse(textContent.value) as string)
-  } catch {
-    return `<pre>${textContent.value.replace(/[<>&]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[ch] as string)}</pre>`
-  }
-})
 
 async function load() {
   const file = props.file
@@ -346,9 +384,10 @@ async function load() {
     return
   }
 
-  // 二进制内容由浏览器直接通过流地址加载
+  // 二进制内容由对应预览组件按需读取并解析
   if (!isTextLike.value) {
     textContent.value = ''
+    loading.value = false
     return
   }
 
@@ -356,7 +395,7 @@ async function load() {
   loading.value = true
   textContent.value = ''
   try {
-    const content = await fetchFileText(file.id, MAX_TEXT_BYTES)
+    const content = await fetchFileText(file.id, MAX_TEXT_PREVIEW_BYTES)
     if (token !== requestToken) {
       return
     }
@@ -385,11 +424,20 @@ watch(
       textContent.value = ''
       return
     }
+    error.value = ''
+    textContent.value = ''
     if (kind.value === 'none') {
+      requestToken += 1
+      loading.value = false
       error.value = '该文件类型暂不支持在线预览，请下载后查看'
       return
     }
-    void load()
+    if (isTextLike.value) {
+      void load()
+      return
+    }
+    requestToken += 1
+    loading.value = false
   }
 )
 
