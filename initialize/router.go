@@ -15,9 +15,9 @@ var staticFS fs.FS
 
 // contentSecurityPolicy 前端入口页面的 CSP：
 // 脚本只允许同源脚本（首屏主题逻辑放在 public/theme-init.js），样式允许内联（首屏背景色与组件样式），
-// 图片/媒体允许 blob:（本地预览与下载），禁止 object 插件与外部嵌套
+// 图片/媒体/字体允许 blob:（本地预览与下载），禁止 object 插件与外部嵌套
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; " +
+	"img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data: blob:; connect-src 'self'; " +
 	"frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 
 func SetStaticFS(fs fs.FS) {

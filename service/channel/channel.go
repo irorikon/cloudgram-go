@@ -150,6 +150,8 @@ func (cs *ChannelService) UpdateTGChannelName(channelId int64, channelName strin
 // 频道增删改时失效
 func (cs *ChannelService) FindTGChannels(one, limited bool) (any, error) {
 	key := cache.ChannelListKey(one, limited)
+	// 默认频道取最早创建的频道：频道 ID 可能为负数（Telegram 超级群/频道），
+	// 不能依赖主键顺序，否则新建频道反而会成为默认频道
 	if one {
 		if cached, ok := cache.Get[*model.Channel](key); ok {
 			if cached == nil {
@@ -158,7 +160,7 @@ func (cs *ChannelService) FindTGChannels(one, limited bool) (any, error) {
 			return cached, nil
 		}
 		var channel model.Channel
-		db := config.DB.Where("limited = ?", limited)
+		db := config.DB.Where("limited = ?", limited).Order("created_at ASC, channel_id ASC")
 		err := db.First(&channel).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -174,8 +176,7 @@ func (cs *ChannelService) FindTGChannels(one, limited bool) (any, error) {
 		return cached, nil
 	}
 	var channels []model.Channel
-	err := config.DB.Find(&channels).Error
-	if err != nil {
+	if err := config.DB.Order("created_at ASC, channel_id ASC").Find(&channels).Error; err != nil {
 		return channels, err
 	}
 	cache.Set(key, channels)
